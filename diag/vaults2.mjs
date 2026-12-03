@@ -22,7 +22,7 @@ for (const [k, v] of Object.entries(theirs)) {
 const configId = getPdaLaunchpadConfigId(prog, NATIVE_MINT, 0, 0).publicKey;
 const configInfo = LaunchpadConfig.decode((await c.getAccountInfo(configId)).data);
 const raydium = await Raydium.load({ connection: c, owner: user, cluster: 'devnet', urlConfigs: DEV_API_URLS, disableFeatureCheck: true, disableLoadToken: true, blockhashCommitment: 'confirmed' });
-const out = await raydium.launchpad.createLaunchpad({ programId: prog, platformId: platform, mintA: Keypair.generate().publicKey, decimals: 6, name: 'SpamPad', symbol: 'SPAMPAD', uri: 'https://trenchos-production.up.railway.app/m/test.json', migrateType: 'cpmm', configId, configInfo, txVersion: TxVersion.V0, slippage: new BN(100), buyAmount: new BN(100000000), createOnly: false });
+const out = await raydium.launchpad.createLaunchpad({ programId: prog, platformId: platform, mintA: Keypair.generate().publicKey, decimals: 6, name: 'SpamPad', symbol: 'SPAMPAD', uri: 'https://trenchos-production.up.railway.app/m/test.json', migrateType: 'cpmm', configId, configInfo, txVersion: TxVersion.V0, slippage: new BN(100), buyAmount: new BN(1000000), createOnly: false });
 const tx = out.transactions[0], tables = [];
 for (const l of tx.message.addressTableLookups) tables.push((await c.getAddressLookupTable(l.accountKey)).value);
 for (const [label, p, cr] of [['sdk vaults', ours.p, ours.c], ['their platform vault', theirs.p, ours.c], ['their creator vault', ours.p, theirs.c], ['both theirs', theirs.p, theirs.c], ['swapped sdk', ours.c, ours.p], ['swapped theirs', theirs.c, theirs.p]]) {
