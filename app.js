@@ -320,7 +320,13 @@
   $('feechk').addEventListener('click',function(){checkFees(false)});
 
   /* ---------- the launch ---------- */
-  function resultBox(r,token,tab,founderMain,step,where){
+  // A tab opened ahead of time says what it is waiting for.
+  function waitingTab(symbol){
+    var w=null;try{w=window.open('about:blank','_blank')}catch(e){}
+    if(w){try{w.document.title='Waiting for $'+symbol;w.document.body.style.cssText='font:16px sans-serif;padding:24px';w.document.body.textContent='Waiting for $'+symbol+' to launch. Approve it in your wallet; this tab then opens GMGN.'}catch(e2){}}
+    return w;
+  }
+  function resultBox(r,token,tab,gmgn,step,where){
     var box=el('div','result on');
     if(!r.ok&&!r.unknown){box.classList.add('bad');box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
     var M=r.mint;
@@ -349,7 +355,7 @@
         try{r.splitSignature=await window.SpamPadLaunch.addPumpSplit({cluster:st.cluster,wallet:phantom(),user:pubkey,platform:st.pump,mint:M},step);fix.remove();list()}catch(e){console.error(e);fix.disabled=false}
       };
     }else if(r.signature)box.listing=list();
-    if(founderMain){
+    if(gmgn){
       var gu='https://gmgn.ai/sol/token/'+M,opened=false;
       try{if(tab&&!tab.closed){try{tab.opener=null}catch(e7){}tab.location.href=gu;opened=true}}catch(e5){}
       var ga=el('a','btn',opened?'GMGN opened in a new tab. Open it again':'Open on GMGN');ga.href=gu;ga.target='_blank';ga.rel='noopener';actions.appendChild(ga);
@@ -364,9 +370,11 @@
     say('');$('results').textContent='';
     var step=stepper($('log'),[]);
     if(!window.SpamPadLaunch){say(NOCODE,'err');return}
-    // Founder wallet on mainnet: open one tab per coin now (while the click still counts), point each at GMGN once its coin exists.
-    var isFounder=!!(st.founder&&pubkey&&short(pubkey)===st.founder.short),founderMain=isFounder&&st.cluster==='mainnet',tabs=[];
-    if(founderMain)coins.forEach(function(){var w=null;try{w=window.open('about:blank','_blank')}catch(e){}tabs.push(w)});
+    // Coins set to open on GMGN (and every coin of the founder wallet on mainnet) get a tab now, while the click still counts.
+    // Each tab is pointed at GMGN once its coin exists.
+    var founderMain=!!(st.founder&&pubkey&&short(pubkey)===st.founder.short)&&st.cluster==='mainnet';
+    var gmgn=coins.map(function(c){return founderMain||q(c,'.og').value==='gmgn'});
+    var tabs=coins.map(function(c,i){return gmgn[i]?waitingTab(symbolOf(c)):null});
     var where=venue;running=true;$('go').disabled=$('rev').disabled=true;redraw();
     var token=null,sent=false;
     try{
@@ -391,7 +399,7 @@
       }
       var results=await window.SpamPadLaunch.launchBatch({venue:where,platform:st.pump,cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
       sent=results.some(function(r){return r.ok||r.unknown});
-      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],founderMain,step,where));tabs[i]=null});
+      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],gmgn[i]||founderMain,step,where));tabs[i]=null});
       $('review').hidden=true;
     }catch(e){console.error(e);say((e&&e.message)||'The launch stopped. See the log.','err')}
     finally{

@@ -23,7 +23,7 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 | `PLATFORM_ID` | SpamPad's own LaunchLab platform account (create it on `/admin`) |
 | `PLATFORM_WALLET` | receives SpamPad's share of pump.fun creator fees; pump.fun is off without it |
 | `PUMP_PLATFORM_BPS` | that share, in basis points; default 100 (1% of creator fees), at most 1000 |
-| `FOUNDER_WALLET` | its mainnet launches open GMGN |
+| `FOUNDER_WALLET` | its mainnet launches always open GMGN (anyone can also choose it per coin under Optional links) |
 | `ADMIN_TOKEN` | password for `/admin` |
 | `TOKEN_CA`, `BLOCKED_WORDS` | optional |
 | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | turn on AI ideas with Cloudflare Workers AI (free daily allowance) |
