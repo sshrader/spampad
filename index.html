@@ -29,6 +29,17 @@
       <p>On Raydium LaunchLab, from your own wallet. One approval covers the whole batch.</p>
       <div class="rail" id="rail"></div>
     </div>
+    <div class="step" id="aibox" hidden>
+      <h3>AI ideas</h3>
+      <div class="in">
+        <label for="aiidea" class="note">Describe your idea. You get names, tickers and logos, and pick which go in your slots.</label>
+        <div class="aiask"><input type="text" id="aiidea" maxlength="300" placeholder="A sleepy robot that farms moon cabbages"><button class="btn go" id="aigo" type="button">Get ideas</button></div>
+        <div class="msg" id="aimsg"></div>
+        <div class="aicards" id="aicards"></div>
+        <p class="note" id="aifine" hidden>AI suggestions can resemble existing names or art. Check them yourself before launching.</p>
+      </div>
+    </div>
+
     <div id="coins"></div>
     <div class="row" style="margin-bottom:12px"><button class="btn" id="add" type="button">+ Add another coin</button><span class="note" id="addnote"></span></div>
 

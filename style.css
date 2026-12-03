@@ -92,6 +92,14 @@ button.warn,.adm button.warn{color:var(--bad);border-color:#8c3b60;background:tr
 .coinform .title{overflow-wrap:anywhere}
 .coinform .thumb{display:inline-grid;place-items:center;width:40px;height:40px;margin-left:6px;border-radius:50%;border:1px solid var(--line);background:var(--field) center/cover no-repeat;color:var(--dim);vertical-align:middle}
 
+/* AI ideas */
+.aiask{display:flex;gap:10px;flex-wrap:wrap;margin:8px 0}
+.aiask input[type=text]{flex:1;min-width:200px;max-width:none}
+.aicards{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.aicard{display:flex;flex-direction:column;background:var(--field);border:1px solid var(--line);border-radius:14px;padding:14px;min-width:0;overflow-wrap:anywhere}
+.aicard b{font:600 17px var(--head)}.aicard .tick{font-size:14px;margin:0}.aicard p{margin:8px 0 0;flex:1}
+.aipic{aspect-ratio:1;width:120px;border-radius:50%;margin-bottom:12px;display:grid;place-items:center;font-size:12px;color:var(--dim);background:var(--raise) center/cover no-repeat}
+
 /* launch bar and review */
 .bottom{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--raise);border:1px solid #424d94;border-radius:16px;padding:12px 14px 12px 18px;position:sticky;bottom:10px;z-index:2;box-shadow:0 10px 30px rgba(4,6,24,.6)}
 .bottom .who{font:600 16px var(--head)}

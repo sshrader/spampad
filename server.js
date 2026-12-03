@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const art = require('./og');
 const chain = require('./chain');
+const ai = require('./ai');
 const { coinNotes } = require('./notes');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -181,12 +182,45 @@ function stateApi(res, wallet) {
   const c = cfg(), d = loadBook(c);
   const list = Object.keys(d.launched).map((k) => d.launched[k]).sort((x, y) => y.at - x.at);
   send(res, 200, {
-    cluster: c.cluster, maxBuy: c.maxBuy, maxBatch: MAX_BATCH, count: list.length, ca: c.tokenCa || null,
+    cluster: c.cluster, maxBuy: c.maxBuy, maxBatch: MAX_BATCH, ai: ai.enabled(), count: list.length, ca: c.tokenCa || null,
     program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId,
     launches: list.slice(0, 50).map((r) => ({ name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: r.img || '' })),
     mine: B58_RE.test(wallet || '') ? list.filter((r) => r.wallet === wallet).map((r) => ({ mint: r.mint, symbol: r.symbol, name: r.name })) : [],
     founder: c.founderWallet ? { short: shortAddr(c.founderWallet) } : null,
   });
+}
+
+// ---- AI ideas ----
+// Shared gate: the feature is on, the request is JSON from a page (other sites cannot send that without permission), and limits hold.
+async function aiGate(req, res, kind, perHour) {
+  if (!ai.enabled()) { send(res, 503, { error: 'AI ideas are not set up on this site.' }); return null; }
+  if (!/^application\/json\b/i.test(String(req.headers['content-type'] || ''))) { send(res, 415, { error: 'Send JSON.' }); return null; }
+  if (limited(kind + ':' + clientIp(req), perHour)) { send(res, 429, { error: 'You have used the AI a lot this hour. Try again later.' }); return null; }
+  return await jsonBody(req, res, 2000) || null;
+}
+const spent = (res) => send(res, 429, { error: 'The AI has reached its limit for today. You can still fill in coins yourself.' });
+async function aiIdeas(req, res) {
+  const b = await aiGate(req, res, 'ideas', 20); if (!b) return;
+  const idea = text(b.idea, 300);
+  if (idea.length < 3) return send(res, 400, { error: 'Describe your idea in a few words.' });
+  if (badWords(idea)) return send(res, 400, { error: 'That description is not allowed here.' });
+  if (!ai.takeQuota(DATA_DIR, 'ideas')) return spent(res);
+  try {
+    const seen = new Set();
+    const coins = (await ai.ideas(idea)).map((c) => ({ name: text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
+      .filter((c) => c.name && c.symbol && !badWords(c.name) && !badWords(c.symbol) && !badWords(c.description) && !seen.has(c.symbol) && seen.add(c.symbol)).slice(0, 3);
+    if (!coins.length) return send(res, 502, { error: 'The AI gave nothing usable. Try different wording.' });
+    send(res, 200, { coins });
+  } catch (e) { if (!e.expose) throw e; send(res, e.status, { error: e.message }); }
+}
+async function aiLogo(req, res) {
+  const b = await aiGate(req, res, 'logos', 12); if (!b) return;
+  const name = text(b.name, 32), brief = text(b.brief, 300);
+  if (!name || !brief) return send(res, 400, { error: 'Missing the coin name or logo description.' });
+  if (badWords(name) || badWords(brief)) return send(res, 400, { error: 'That description is not allowed here.' });
+  if (!ai.takeQuota(DATA_DIR, 'logos')) return spent(res);
+  try { send(res, 200, { image: await ai.logo(name, brief) }); }
+  catch (e) { if (!e.expose) throw e; send(res, e.status, { error: e.message }); }
 }
 
 // Name and ticker rules for an open launchpad. Add more words with BLOCKED_WORDS (comma separated).
@@ -484,6 +518,8 @@ const MIME = { '.html': 'text/html; charset=utf-8' };
 const server = http.createServer(async (req, res) => {
   try {
     const uu = new URL(req.url, 'http://x'); const p = uu.pathname;
+    if (req.method === 'POST' && p === '/api/ai/ideas') return await aiIdeas(req, res);
+    if (req.method === 'POST' && p === '/api/ai/logo') return await aiLogo(req, res);
     if (req.method === 'POST' && p === '/api/challenge') return await challenge(req, res);
     if (req.method === 'POST' && p === '/api/reserve') return await reserve(req, res);
     if (req.method === 'POST' && p === '/api/metadata') return await createMetadata(req, res);

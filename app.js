@@ -44,19 +44,23 @@
   }
   function squareTo(im,px){var c=document.createElement('canvas');c.width=c.height=px;var x=c.getContext('2d'),s=Math.min(im.width,im.height);x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,px,px);return c.toDataURL('image/png')}
   // The image is squared to a PNG in the browser.
-  function pickImage(c){
-    var input=q(c,'.logofile'),f=input.files&&input.files[0],my=++c.token,th=q(c,'.thumb');c.logo=null;th.style.backgroundImage='';th.textContent='◇';drawRail();
-    if(!f)return;
-    if(f.size>8*1024*1024){say('That image is too large (8 MB at most).','err');input.value='';return}
-    var u=URL.createObjectURL(f),im=new Image();
+  function showImage(c,url){c.logo=url;var th=q(c,'.thumb');th.style.backgroundImage=url?'url('+url+')':'';th.textContent=url?'':'◇';drawRail()}
+  function loadImage(c,src,done){
+    var my=++c.token,im=new Image();showImage(c,null);
     im.onload=function(){
-      URL.revokeObjectURL(u);if(my!==c.token)return;
+      done();if(my!==c.token)return;
       if(im.width<64||im.height<64){say('That image is too small (64 px at least).','err');return}
       var d=null;[512,384,256].some(function(px){d=squareTo(im,px);return d.length<1.4*1024*1024});
-      c.logo=d;th.textContent='';th.style.backgroundImage='url('+d+')';say('');drawRail();
+      showImage(c,d);say('');
     };
-    im.onerror=function(){URL.revokeObjectURL(u);if(my===c.token)say('That file could not be read as an image.','err')};
-    im.src=u;
+    im.onerror=function(){done();if(my===c.token)say('That file could not be read as an image.','err')};
+    im.src=src;
+  }
+  function pickImage(c){
+    var input=q(c,'.logofile'),f=input.files&&input.files[0];
+    if(!f){c.token++;showImage(c,null);return}
+    if(f.size>8*1024*1024){c.token++;showImage(c,null);say('That image is too large (8 MB at most).','err');input.value='';return}
+    var u=URL.createObjectURL(f);loadImage(c,u,function(){URL.revokeObjectURL(u)});
   }
   function addCoin(){
     if(coins.length>=maxBatch())return;
@@ -69,6 +73,47 @@
   }
   $('add').addEventListener('click',function(){$('review').hidden=true;addCoin()});
   addCoin();
+
+  /* ---------- AI ideas: suggestions that can be put into the slots ---------- */
+  function aiSay(t,cls){var m=$('aimsg');m.textContent=t||'';m.className='msg'+(cls?' '+cls:'')}
+  function isBlank(c){return !c.logo&&!q(c,'.nm').value.trim()&&!q(c,'.tk').value.trim()}
+  // Puts one suggestion into the first untouched form, or a new slot.
+  function useIdea(idea){
+    if(running)return;
+    var c=idea.coin&&coins.indexOf(idea.coin)>=0?idea.coin:coins.filter(isBlank)[0];
+    if(!c){if(coins.length>=maxBatch()){aiSay('All '+maxBatch()+' slots are full. Remove a coin first.','err');return}addCoin();c=coins[coins.length-1]}
+    idea.coin=c;
+    q(c,'.nm').value=idea.name;q(c,'.tk').value=idea.symbol;q(c,'.ds').value=idea.description;
+    if(idea.image){q(c,'.logofile').value='';loadImage(c,idea.image,function(){})}
+    $('review').hidden=true;redraw();aiSay('$'+idea.symbol+' is in slot '+(coins.indexOf(c)+1)+'.'+(idea.image||c.logo?'':' It still needs a logo.'),'ok');
+  }
+  function ideaCard(idea){
+    var card=el('div','aicard'),pic=el('div','aipic','No logo yet');card.appendChild(pic);
+    card.appendChild(el('b',null,idea.name));card.appendChild(el('span','tick','$'+idea.symbol));card.appendChild(el('p','note',idea.description));
+    var row=el('div','row'),mk=el('button','btn','Make logo'),use=el('button','btn go','Use this coin');mk.type=use.type='button';row.appendChild(mk);row.appendChild(use);card.appendChild(row);
+    use.addEventListener('click',function(){useIdea(idea)});
+    mk.addEventListener('click',async function(){
+      mk.disabled=true;mk.textContent='Drawing…';aiSay('');
+      var r=await post('/api/ai/logo',{name:idea.name,brief:idea.logo||idea.description},null,130000);
+      mk.disabled=false;
+      if(!r.ok||!/^data:image\/png;base64,/.test(r.json.image||'')){mk.textContent='Make logo';aiSay(r.json.error||'Could not make a logo.','err');return}
+      idea.image=r.json.image;pic.textContent='';pic.style.backgroundImage='url('+idea.image+')';mk.textContent='New logo';
+      // Already in a slot: give that coin the new logo.
+      var c=idea.coin;if(c&&!running&&coins.indexOf(c)>=0&&symbolOf(c)===idea.symbol){q(c,'.logofile').value='';loadImage(c,idea.image,function(){});$('review').hidden=true}
+    });
+    return card;
+  }
+  async function getIdeas(){
+    var idea=$('aiidea').value.trim(),b=$('aigo');if(b.disabled)return;
+    if(idea.length<3){aiSay('Describe your idea in a few words.','err');return}
+    b.disabled=true;b.textContent='Thinking…';aiSay('');
+    var r=await post('/api/ai/ideas',{idea:idea},null,60000);
+    b.disabled=false;b.textContent='Get ideas';
+    if(!r.ok){aiSay(r.json.error||'Could not get ideas.','err');return}
+    var box=$('aicards');box.textContent='';(r.json.coins||[]).forEach(function(c){box.appendChild(ideaCard(c))});$('aifine').hidden=false;
+  }
+  $('aigo').addEventListener('click',getIdeas);
+  $('aiidea').addEventListener('keydown',function(e){if(e.key==='Enter')getIdeas()});
 
   /* ---------- state from the server ---------- */
   function ago(at){var s=Math.max(0,Math.round((Date.now()-at)/1000));if(s<45)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'}
@@ -89,7 +134,7 @@
       st=j;var main=j.cluster==='mainnet';
       $('net').textContent=main?'Solana Mainnet':'Solana Devnet';$('net').className=main?'main':'';
       $('fnet').textContent=main?'mainnet, with real SOL':'devnet, which is free test money';
-      $('air').hidden=main;
+      $('air').hidden=main;$('aibox').hidden=!j.ai;
       if(j.ca){$('cabar').hidden=false;$('catext').textContent=j.ca}
       redraw();drawLaunches(j.launches,j.count);
     }).catch(function(){say('Could not load the launchpad. Refresh in a minute.','err')});
@@ -139,7 +184,7 @@
     draw();
     return function(t){var s={t:t,d:'',st:'run'};list.push(s);draw();return function(stt,d,href){s.st=stt;s.d=d||'';s.href=href||'';draw()}};
   }
-  function post(path,body,token){var ac=new AbortController(),tm=setTimeout(function(){ac.abort()},45000);return fetch(path,{method:'POST',signal:ac.signal,headers:Object.assign({'Content-Type':'application/json'},token?{Authorization:'Bearer '+token}:{}),body:JSON.stringify(body||{})}).then(function(r){clearTimeout(tm);return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,status:r.status,json:j}})},function(){clearTimeout(tm);return{ok:false,status:0,json:{error:'The server did not answer.'}}})}
+  function post(path,body,token,wait){var ac=new AbortController(),tm=setTimeout(function(){ac.abort()},wait||45000);return fetch(path,{method:'POST',signal:ac.signal,headers:Object.assign({'Content-Type':'application/json'},token?{Authorization:'Bearer '+token}:{}),body:JSON.stringify(body||{})}).then(function(r){clearTimeout(tm);return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,status:r.status,json:j}})},function(){clearTimeout(tm);return{ok:false,status:0,json:{error:'The server did not answer.'}}})}
   function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s)}
 
   $('air').addEventListener('click',async function(){

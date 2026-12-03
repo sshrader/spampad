@@ -82,6 +82,29 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   const p = chain.readPool(pool.toString('base64'));
   check('pool fields are read', p.target === 85000000000n && p.realB === 8500000000n && p.decimals === 6);
 
+  // AI ideas, against a fake AI service.
+  check('AI is off without a key', st.ai === false && (await post('/api/ai/ideas', { idea: 'moon cabbages' })).status === 503);
+  const asked = [];
+  const fakeAi = http.createServer((req, res) => {
+    let d = ''; req.on('data', (x) => (d += x));
+    req.on('end', () => {
+      asked.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(d) });
+      const coins = [{ name: 'Cabbage Bot', ticker: '$cbot!', description: 'A sleepy robot.', logo: 'a robot' }, { name: 'Copy', ticker: 'CBOT', description: 'same ticker', logo: 'x' }, { name: 'Moon Leaf', ticker: 'LEAF', description: 'Leaves.', logo: 'a leaf' }];
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(req.url === '/chat/completions' ? { choices: [{ message: { content: JSON.stringify({ coins }) } }] } : { data: [{ b64_json: png.toString('base64') }] }));
+    });
+  });
+  await new Promise((ok) => fakeAi.listen(0, '127.0.0.1', ok));
+  Object.assign(process.env, { OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: 'http://127.0.0.1:' + fakeAi.address().port, AI_DAILY_LOGOS: '1' });
+  const ideas = await post('/api/ai/ideas', { idea: 'moon cabbages' });
+  check('ideas come back with clean, distinct tickers', ideas.status === 200 && ideas.json.coins.map((x) => x.symbol).join() === 'CBOT,LEAF', JSON.stringify(ideas.json));
+  check('the key goes only to the AI service', asked[0].auth === 'Bearer test-key' && !JSON.stringify(await state()).includes('test-key'));
+  const art = await post('/api/ai/logo', { name: 'Cabbage Bot', brief: 'a robot' });
+  check('a logo comes back as a PNG', art.status === 200 && art.json.image.startsWith('data:image/png;base64,'));
+  check('the daily logo cap holds', (await post('/api/ai/logo', { name: 'Cabbage Bot', brief: 'a robot' })).status === 429 && asked.length === 2);
+  check('non-JSON posts are refused', (await fetch(base + '/api/ai/ideas', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{"idea":"cabbages"}' })).status === 415);
+  fakeAi.close();
+
   server.close(); rpc.close();
   console.log(failed ? failed + ' FAILED' : 'All tests passed');
   process.exit(failed ? 1 : 0);

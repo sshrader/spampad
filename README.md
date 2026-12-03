@@ -24,6 +24,9 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 | `FOUNDER_WALLET` | its mainnet launches open GMGN |
 | `ADMIN_TOKEN` | password for `/admin` |
 | `TOKEN_CA`, `BLOCKED_WORDS` | optional |
+| `OPENAI_API_KEY` | turns on AI ideas (names, tickers, logos) |
+| `AI_DAILY_IDEAS`, `AI_DAILY_LOGOS` | site-wide daily caps, default 300 and 100 |
+| `AI_TEXT_MODEL`, `AI_IMAGE_MODEL` | default `gpt-6-luna` and `gpt-image-2.5-flare` |
 
 ## Fees
 
