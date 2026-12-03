@@ -1,6 +1,6 @@
 // Simulates one SpamPad launch on devnet. Nothing is signed or sent.
 import fs from 'fs';
-import { Connection, Keypair, PublicKey } from '@solana/web3.js';
+import { Connection, Keypair, PublicKey, TransactionMessage, VersionedTransaction, SystemProgram } from '@solana/web3.js';
 import { NATIVE_MINT } from '@solana/spl-token';
 import { Raydium, TxVersion, DEV_API_URLS, LaunchpadConfig, PlatformConfig, getPdaLaunchpadConfigId } from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
@@ -13,7 +13,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // The version actually installed, and how it lays out the buy.
 console.log('sdk', JSON.parse(fs.readFileSync('node_modules/@raydium-io/raydium-sdk-v2/package.json')).version);
 
-async function payer() {
+async function payer(conn) {
   const slot = await conn.getSlot('finalized');
   for (let s = slot; s > slot - 30; s--) {
     const b = await conn.getBlock(s, { maxSupportedTransactionVersion: 0, transactionDetails: 'accounts', rewards: false }).catch(() => null);
@@ -26,7 +26,7 @@ async function payer() {
   throw new Error('no funded address found');
 }
 
-const user = await payer();
+const user = await payer(conn);
 console.log('simulating as a funded devnet address');
 const configId = getPdaLaunchpadConfigId(program, NATIVE_MINT, 0, 0).publicKey;
 const [conf, plat] = await Promise.all([conn.getAccountInfo(configId), conn.getAccountInfo(platformKey)]);
@@ -54,7 +54,44 @@ async function run(label, extra) {
     }
   } catch (e) { console.log('\n== ' + label + ' threw: ' + e.message); }
 }
-await run('as launched (0.1 SOL)', { args: {} });
-await run('create only', { lamports: 0, args: {} });
-await run('no minimum', { args: { slippage: undefined, minMintAAmount: new BN(1) } });
-await run('1 SOL', { lamports: 1000000000, args: {} });
+// Same transaction with the buy's trailing accounts rearranged, to see what this program expects.
+async function variants(net, c, r, who, prog, plat, cfgId, cfgInfo, platInfo) {
+  const mint = Keypair.generate(), lamports = new BN(100000000);
+  const out = await r.launchpad.createLaunchpad({ programId: prog, platformId: plat, mintA: mint.publicKey, decimals: 6, name: 'SpamPad', symbol: 'SPAMPAD', uri: 'https://trenchos-production.up.railway.app/m/test.json', migrateType: 'cpmm', configId: cfgId, configInfo: cfgInfo, platformAllowConfig: !!platInfo.restrictGlobalConfig, txVersion: TxVersion.V0, slippage: new BN(100), buyAmount: lamports, createOnly: false, extraSigners: [mint] });
+  const tx = out.transactions[0];
+  const tables = [];
+  for (const l of tx.message.addressTableLookups) tables.push((await c.getAddressLookupTable(l.accountKey)).value);
+  const sys = SystemProgram.programId;
+  const meta = (pubkey, w = false) => ({ pubkey, isSigner: false, isWritable: w });
+  const cases = {
+    'as built': (k) => k,
+    'no system program': (k) => k.filter((x, i) => i !== 15),
+    'system program twice': (k) => [...k.slice(0, 15), meta(sys), ...k.slice(15)],
+    'system program last': (k) => [...k.slice(0, 15), ...k.slice(16), meta(sys)],
+    'vaults twice': (k) => [...k, k[16], k[17]],
+    'extra slot before system (program id)': (k) => [...k.slice(0, 15), meta(prog), ...k.slice(15)],
+    'extra slot after vaults (system)': (k) => [...k, meta(sys)],
+  };
+  for (const [label, fn] of Object.entries(cases)) {
+    const m = TransactionMessage.decompile(tx.message, { addressLookupTableAccounts: tables });
+    const buy = m.instructions.filter((i) => i.programId.equals(prog)).pop();
+    buy.keys = fn(buy.keys);
+    try {
+      const sim = await c.simulateTransaction(new VersionedTransaction(m.compileToV0Message(tables)), { sigVerify: false, replaceRecentBlockhash: true });
+      console.log(net + ' | ' + label + ' | ' + JSON.stringify(sim.value.err) + ' | ' + (sim.value.logs || []).filter((l) => /AnchorError/.test(l)).join(' ').replace('Program log: ', ''));
+    } catch (e) { console.log(net + ' | ' + label + ' | threw ' + e.message.slice(0, 200)); }
+    await wait(700);
+  }
+}
+await variants('devnet', conn, raydium, user, program, platformKey, configId, configInfo, platform);
+
+// The same launch on mainnet, also only simulated.
+try {
+  const main = new Connection('https://api.mainnet-beta.solana.com', 'confirmed');
+  const prog = new PublicKey('LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj'), plat = new PublicKey('4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4');
+  const who = await payer(main);
+  const cfgId = getPdaLaunchpadConfigId(prog, NATIVE_MINT, 0, 0).publicKey;
+  const [a, b] = await Promise.all([main.getAccountInfo(cfgId), main.getAccountInfo(plat)]);
+  const r = await Raydium.load({ connection: main, owner: who, cluster: 'mainnet', disableFeatureCheck: true, disableLoadToken: true, blockhashCommitment: 'confirmed' });
+  await variants('mainnet', main, r, who, prog, plat, cfgId, LaunchpadConfig.decode(a.data), PlatformConfig.decode(b.data));
+} catch (e) { console.log('mainnet threw ' + e.message.slice(0, 300)); }

@@ -9,5 +9,3 @@ jobs:
         with: { node-version: 22 }
       - run: npm install --no-audit --no-fund
       - run: node diag/sim.mjs
-      - run: grep -n -A75 "^function buyExactInInstruction" node_modules/@raydium-io/raydium-sdk-v2/lib/index.mjs | head -90 || true
-      - run: npm view @raydium-io/raydium-sdk-v2 dist-tags --json; npm view @raydium-io/raydium-sdk-v2 time --json | tail -8
