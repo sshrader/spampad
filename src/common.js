@@ -74,7 +74,7 @@ export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
       if (height > lastValidBlockHeight) {
         const last = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
         if (last && !last.err) return sig;
-        throw Object.assign(new Error('The transaction expired before it was confirmed.'), { signature: sig, failed: true });
+        throw Object.assign(new Error('The transaction expired before it was confirmed, so nothing happened. Try again and approve it promptly.'), { signature: sig, failed: true });
       }
     }
     await wait(1200);
@@ -84,14 +84,17 @@ export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
 
 // Dry run, sign, send one legacy transaction.
 export async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
-  const latest = await conn.getLatestBlockhash('confirmed');
+  let latest = await conn.getLatestBlockhash('confirmed');
   tx.feePayer = userKey; tx.recentBlockhash = latest.blockhash;
   await phase(step, 'Dry run (' + what + ')', async (done) => {
     const sim = await conn.simulateTransaction(tx);
     if (sim.value.err) throw new Error('The network rejected it: ' + JSON.stringify(sim.value.err) + '. ' + (sim.value.logs || []).slice(-4).join(' | '));
     done('ok', 'Passed');
   });
-  const signed = await phase(step, 'Approve ' + what, async (done) => { const s = await wallet.signTransaction(tx); done('ok', 'Signed'); return s; });
+  // A transaction is only good for about a minute, so that minute starts just before the wallet is asked.
+  latest = await conn.getLatestBlockhash('confirmed');
+  tx.recentBlockhash = latest.blockhash;
+  const signed = await phase(step, 'Approve ' + what + ' (within a minute)', async (done) => { const s = await wallet.signTransaction(tx); done('ok', 'Signed'); return s; });
   return await phase(step, 'Send ' + what, async (done) => {
     const sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight);
     done('ok', 'Confirmed', explorerTx(cfg, sig));
