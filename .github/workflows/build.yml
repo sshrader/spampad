@@ -12,5 +12,5 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm test
-      - run: node test/guard.test.mjs
+      - run: npm run test:guard
       - run: npm run build

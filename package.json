@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node server.js",
-    "test": "node test/spampad.test.js"
+    "test": "node test/spampad.test.js",
+    "test:guard": "esbuild test/guard.test.mjs --bundle --platform=node --outfile=dist/guard.test.cjs --log-level=warning && node dist/guard.test.cjs"
   },
   "engines": {
     "node": ">=20"
