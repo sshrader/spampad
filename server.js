@@ -611,6 +611,7 @@ const server = http.createServer(async (req, res) => {
     if (/^\/coin\/[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(p)) { res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff' }); return res.end(fs.readFileSync(COIN_PAGE)); }
     if (p === '/admin') { res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-store', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex' }); return res.end(fs.readFileSync(path.join(__dirname, 'admin.html'))); }
     if (p === '/api/health') return send(res, 200, { ok: true });
+    if (p === '/fonts/souvenir-bold.woff2') return serveStatic(res, path.join(__dirname, 'fonts', 'souvenir-bold.woff2'), 'font/woff2');
     if (p === '/style.css') return serveStatic(res, path.join(__dirname, 'style.css'), 'text/css; charset=utf-8', { 'Cache-Control': 'no-cache' });
     if (p === '/app.js') return serveStatic(res, path.join(__dirname, 'app.js'), 'application/javascript; charset=utf-8', { 'Cache-Control': 'no-cache' });
     if (p === '/launch.js') {

@@ -8,11 +8,11 @@
   function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
 
   /* ---------- tabs ---------- */
-  var TABS=['create','launches','fees','guide'];
+  var TABS=['explore','create','fees','guide'];
   function showTab(name){
-    if(TABS.indexOf(name)<0)name='create';
+    if(TABS.indexOf(name)<0)name='explore';
     TABS.forEach(function(t){$('tab-'+t).hidden=t!==name});
-    [].slice.call(document.querySelectorAll('.nav a')).forEach(function(a){a.className=a.dataset.tab===name?'on':''});
+    [].slice.call(document.querySelectorAll('.nav a')).forEach(function(a){var on=a.dataset.tab===name;a.className=on?'on':'';if(on)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current')});
   }
   document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-tab]');if(a){e.preventDefault();showTab(a.dataset.tab);try{history.replaceState(null,'','#'+a.dataset.tab)}catch(x){}window.scrollTo(0,0)}});
   showTab((location.hash||'').slice(1));
@@ -176,17 +176,39 @@
   /* ---------- state from the server ---------- */
   function ago(at){var s=Math.max(0,Math.round((Date.now()-at)/1000));if(s<45)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'}
   var B58=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-  function drawLaunches(list,count){
-    var b=$('llist');b.textContent='';
-    $('lempty').hidden=!!(list&&list.length);$('lcount').textContent=count?count+' coin'+(count===1?'':'s')+' launched here.':'';
-    (list||[]).forEach(function(r){
-      if(!B58.test(r.mint||''))return;
-      var tr=el('tr'),i=el('td','i'),im=el('img');im.src=r.image||'/favicon.svg';im.alt='';i.appendChild(im);tr.appendChild(i);
-      var n=el('td'),a=el('a',null,r.name||('$'+r.symbol));a.href='/coin/'+r.mint;n.appendChild(a);tr.appendChild(n);
-      tr.appendChild(el('td','t','$'+r.symbol));tr.appendChild(el('td',null,NAMES[r.venue]||''));tr.appendChild(el('td','t',r.dev||''));tr.appendChild(el('td',null,ago(r.at)));
-      b.appendChild(tr);
+  var all=[],filter='',tickerKey='';
+  function picture(r){var im=el('img');im.src=r.image||'/favicon.svg';im.alt='';im.loading='lazy';return im}
+  function drawGrid(){
+    var g=$('grid'),q=$('search').value.trim().toLowerCase().replace(/^\$/,'');g.textContent='';
+    var list=all.filter(function(r){return(!filter||r.venue===filter)&&(!q||(r.name+' '+r.symbol).toLowerCase().indexOf(q)>=0)});
+    list.forEach(function(r){
+      var a=el('a','coincard');a.href='/coin/'+r.mint;a.appendChild(picture(r));
+      var t=el('div');t.appendChild(el('b',null,r.name||('$'+r.symbol)));t.appendChild(el('span','tick','$'+r.symbol));
+      var m=el('span','meta2');m.appendChild(el('span','chip',r.venue==='pump'?'pump.fun':'LaunchLab'));m.appendChild(el('span','note',ago(r.at)));t.appendChild(m);
+      if(r.dev)t.appendChild(el('span','note mono','by '+r.dev));
+      a.appendChild(t);g.appendChild(a);
     });
+    var e=$('lempty');e.hidden=!!list.length;e.textContent=all.length?'No coin matches that.':'No coins have been launched here yet. Press Launch coins to make the first.';
   }
+  // The newest coins drift past under the headline. Redrawn only when they change, so the motion does not restart.
+  function drawTicker(){
+    var items=all.slice(0,12),key=items.map(function(r){return r.mint}).join();$('ticker').hidden=!items.length;
+    if(key===tickerKey)return;tickerKey=key;
+    var k=$('trk');k.textContent='';
+    for(var n=0;n<2;n++)items.forEach(function(r){
+      var a=el('a','pill');a.href='/coin/'+r.mint;a.appendChild(picture(r));a.appendChild(el('b',null,'$'+r.symbol));a.appendChild(el('span',null,(NAMES[r.venue]||'')+', '+ago(r.at)));
+      if(n){a.setAttribute('aria-hidden','true');a.tabIndex=-1}k.appendChild(a);
+    });
+    k.style.animationDuration=Math.max(18,items.length*6)+'s';
+    $('ticker').classList.toggle('move',items.length>3);
+  }
+  function drawLaunches(list,count){
+    all=(list||[]).filter(function(r){return B58.test(r.mint||'')});
+    $('lcount').textContent=count?count+' coin'+(count===1?'':'s')+' launched here.':'';
+    drawGrid();drawTicker();
+  }
+  $('search').addEventListener('input',drawGrid);
+  $('filters').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;filter=b.dataset.f;[].slice.call(this.children).forEach(function(x){x.className='f'+(x===b?' on':'')});drawGrid()});
   function refresh(){
     return fetch('/api/state').then(function(r){return r.json()}).then(function(j){
       st=j;var main=j.cluster==='mainnet';
@@ -308,13 +330,13 @@
     var a=el('a',null,st.cluster==='mainnet'?(where==='pump'?'Open on pump.fun':'Open on Raydium'):'Open on Solana Explorer (devnet)');a.href=st.cluster==='mainnet'?(where==='pump'?'https://pump.fun/coin/':'https://raydium.io/launchpad/token/?mint=')+M:'https://explorer.solana.com/address/'+M+'?cluster=devnet';a.target='_blank';a.rel='noopener';a.style.marginLeft='12px';box.appendChild(a);
     var note=!r.ok?r.error:r.splitError?'The coin was created, but its fee split did not go through: '+r.splitError+' Press Add fee split, then it is listed.':r.buyError?'WARNING: the coin was created but your first buy did not go through: '+r.buyError:!r.atomic?'WARNING: the launch and your first buy were separate transactions, so someone could have bought in between.':'';
     if(note){var w=el('div','note',note);w.style.marginTop='8px';box.appendChild(w)}
-    var status=el('div','note','Adding it to the Launches list…');status.style.marginTop='8px';box.appendChild(status);
+    var status=el('div','note','Adding it to Explore…');status.style.marginTop='8px';box.appendChild(status);
     var actions=el('div','row');box.appendChild(actions);
     var retry=el('button','btn','Try listing again');retry.type='button';retry.hidden=true;actions.appendChild(retry);
     async function list(){
       retry.disabled=true;
       var s=step('List $'+r.symbol),res=await post('/api/launched',{id:r.id,mint:M,signature:r.signature,splitSignature:r.splitSignature||''},token);
-      if(res.ok){s('ok','on the Launches list');status.textContent='On the Launches list.';retry.hidden=true;
+      if(res.ok){s('ok','listed on Explore');status.textContent='Listed on Explore.';retry.hidden=true;
         var o=el('a','btn go','Open coin page');o.href='/coin/'+M;o.target='_blank';o.rel='noopener';actions.insertBefore(o,actions.firstChild);refresh()}
       else{s('warn',res.json.error||'Could not confirm.');status.textContent=res.json.error||'Could not list it yet.';retry.hidden=false;retry.disabled=false}
     }
