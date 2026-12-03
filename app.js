@@ -20,6 +20,20 @@
   /* ---------- 1 to 3 coin forms ---------- */
   function maxBatch(){return (st&&st.maxBatch)||3}
   function q(c,s){return c.box.querySelector(s)}
+  var venue='launchlab';try{if(localStorage.getItem('spampad-venue')==='pump')venue='pump'}catch(e){}
+  var NAMES={launchlab:'Raydium LaunchLab',pump:'pump.fun'};
+  function share(){return st&&st.pump?(st.pump.bps/100)+'%':''}
+  function feeText(v){
+    if(v==='pump')return st&&st.pump?'SpamPad takes '+share()+' of each coin\u2019s creator fees and you keep the rest. The split is set inside the launch you approve. Nothing extra comes out of your first buy.':'';
+    return 'Trading fees follow the SpamPad platform settings on Raydium. Your creator fees collect in one vault for your wallet.';
+  }
+  function drawVenue(){
+    var off=!!st&&!st.pump;if(off&&venue==='pump')venue='launchlab';
+    ['launchlab','pump'].forEach(function(v){var b=$('v-'+v);b.className='venue'+(venue===v?' on':'');b.setAttribute('aria-pressed',venue===v?'true':'false');b.disabled=running||(v==='pump'&&off)});
+    $('vpumpnote').textContent=off?'Not set up on this site yet':'Bonding curve on pump.fun';
+    $('vfee').textContent=feeText(venue);
+  }
+  ['launchlab','pump'].forEach(function(v){$('v-'+v).addEventListener('click',function(){if(running)return;venue=v;try{localStorage.setItem('spampad-venue',v)}catch(e){}$('review').hidden=true;drawVenue()})});
   var cards=null,search=0; // AI suggestion cards on screen
   function symbolOf(c){return q(c,'.tk').value.trim().toUpperCase().replace(/^\$/,'')}
   function buyOf(c){var v=q(c,'.buy').value.trim().replace(',','.')||'0';return /^\./.test(v)?'0'+v:v}
@@ -36,7 +50,7 @@
     })(coins[i],i)}
   }
   function redraw(){
-    drawRail();
+    drawRail();drawVenue();
     coins.forEach(function(c,i){q(c,'.title').textContent='Coin '+(i+1)+(symbolOf(c)?': $'+symbolOf(c):'');q(c,'.remove').hidden=coins.length<2;q(c,'.buyhint').textContent='0 to '+((st&&st.maxBuy)||5)+' SOL'});
     $('add').disabled=running||coins.length>=maxBatch();$('addnote').textContent=coins.length+' of '+maxBatch();
     var total=coins.reduce(function(s,c){return s+(+buyOf(c)||0)},0);
@@ -169,7 +183,7 @@
       if(!B58.test(r.mint||''))return;
       var tr=el('tr'),i=el('td','i'),im=el('img');im.src=r.image||'/favicon.svg';im.alt='';i.appendChild(im);tr.appendChild(i);
       var n=el('td'),a=el('a',null,r.name||('$'+r.symbol));a.href='/coin/'+r.mint;n.appendChild(a);tr.appendChild(n);
-      tr.appendChild(el('td','t','$'+r.symbol));tr.appendChild(el('td','t',r.dev||''));tr.appendChild(el('td',null,ago(r.at)));
+      tr.appendChild(el('td','t','$'+r.symbol));tr.appendChild(el('td',null,NAMES[r.venue]||''));tr.appendChild(el('td','t',r.dev||''));tr.appendChild(el('td',null,ago(r.at)));
       b.appendChild(tr);
     });
   }
@@ -217,6 +231,8 @@
       kv('Coin',q(c,'.nm').value.trim()+' ($'+symbolOf(c)+')');kv('First buy',buyOf(c)+' SOL');if(q(c,'.ds').value.trim())kv('Description',q(c,'.ds').value.trim());
       total+=+buyOf(c);row.appendChild(d);row.style.marginBottom='10px';L.appendChild(row);
     });
+    $('rvvenue').textContent='Launching on '+NAMES[venue]+'. '+feeText(venue);
+    $('rvnote').textContent=venue==='pump'?'The first time on this wallet, you are asked to approve a one-time lookup table (it lets each launch fit in one transaction). Then your wallet asks you to approve all the launches together. Each coin succeeds or fails on its own.':'Your wallet asks you to approve all the launch transactions together. Nothing is sent before that. Each coin succeeds or fails on its own.';
     $('rvtotal').textContent=(st.cluster==='mainnet'?'Solana MAINNET (real SOL)':'Solana Devnet (test SOL)')+' · first buys '+(+total.toFixed(3))+' SOL plus network fees and rent for '+coins.length+' coin'+(coins.length>1?'s':'');
     $('review').hidden=false;$('review').scrollIntoView({behavior:'smooth',block:'nearest'});
   });
@@ -240,37 +256,56 @@
 
   /* ---------- creator fees ---------- */
   var feeBusy=false;
+  function feeRow(text,label,on,run){
+    var row=el('div','feerow');row.appendChild(el('span',null,text));
+    var b=el('button','btn'+(on?' go':''),label);b.type='button';b.disabled=!on;row.appendChild(b);$('feelist').appendChild(row);
+    b.addEventListener('click',async function(){
+      if(feeBusy)return;b.disabled=true;
+      try{await run(stepper($('feelog'),[]))}catch(e){console.error(e)}
+      checkFees(true);
+    });
+  }
   async function checkFees(keepLog){
     if(feeBusy||!st)return;
     if(!window.SpamPadLaunch){$('feelog').textContent=NOCODE;return}
     if(!pubkey)await connect();if(!pubkey)return;
     feeBusy=true;$('feechk').disabled=true;$('feelist').textContent='';
-    var step=keepLog?function(){return function(){}}:stepper($('feelog'),[]),d=step('Reading your fees');
+    var step=keepLog?function(){return function(){}}:stepper($('feelog'),[]),d=step('Reading your fees'),L=window.SpamPadLaunch,failed=0;
     try{
       var mine=(await fetch('/api/state?wallet='+encodeURIComponent(pubkey)).then(function(r){return r.json()})).mine||[];
-      var n=await window.SpamPadLaunch.creatorFees(st.cluster,st.program,pubkey);
-      d('ok',mine.length+' coin'+(mine.length===1?'':'s')+' launched here from this wallet');
-      var row=el('div','feerow');row.appendChild(el('span',null,'Waiting in your creator fee vault: '+n.toFixed(6)+' SOL'));
-      var b=el('button','btn'+(n>0?' go':''),'Claim');b.type='button';b.disabled=!(n>0);row.appendChild(b);$('feelist').appendChild(row);
-      b.addEventListener('click',async function(){
-        b.disabled=true;
-        try{await window.SpamPadLaunch.claimCreatorFees({cluster:st.cluster,programId:st.program,wallet:phantom(),user:pubkey},stepper($('feelog'),[]))}catch(e){console.error(e)}
-        checkFees(true);
-      });
+      var wallet=function(){return{cluster:st.cluster,programId:st.program,wallet:phantom(),user:pubkey}};
+      try{
+        var n=await L.creatorFees(st.cluster,st.program,pubkey);
+        feeRow('Raydium LaunchLab creator vault: '+n.toFixed(6)+' SOL','Claim',n>0,function(s){return L.claimCreatorFees(wallet(),s)});
+      }catch(e){console.error(e);failed++}
+      try{
+        var p=await L.pumpCreatorFees(st.cluster,pubkey);
+        if(p>0||mine.some(function(r){return r.venue==='pump'}))feeRow('pump.fun creator vault: '+p.toFixed(6)+' SOL','Claim',p>0,function(s){return L.claimPumpCreatorFees(wallet(),s)});
+      }catch(e){console.error(e);failed++}
+      var split=mine.filter(function(r){return r.venue==='pump'&&r.shareBps>0});
+      for(var i=0;i<split.length;i++){
+        await (async function(r){
+          try{
+            var w=await L.pumpCoinFees(st.cluster,r.mint);
+            feeRow('$'+r.symbol+' on pump.fun: '+w.toFixed(6)+' SOL waiting. Your part is '+((10000-r.shareBps)/100)+'%.','Pay out',w>0,function(s){return L.payOutPumpFees(Object.assign(wallet(),{mint:r.mint}),s)});
+          }catch(e){console.error(e);failed++}
+        })(split[i]);
+      }
+      d(failed?'warn':'ok',failed?'Some fees could not be read. Try again.':mine.length+' coin'+(mine.length===1?'':'s')+' launched here from this wallet');
     }catch(e){console.error(e);d('err','Could not read your fees. Try again.')}
     feeBusy=false;$('feechk').disabled=false;
   }
   $('feechk').addEventListener('click',function(){checkFees(false)});
 
   /* ---------- the launch ---------- */
-  function resultBox(r,token,tab,founderMain,step){
+  function resultBox(r,token,tab,founderMain,step,where){
     var box=el('div','result on');
     if(!r.ok&&!r.unknown){box.classList.add('bad');box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
     var M=r.mint;
     box.appendChild(el('div',null,r.ok?'$'+r.symbol+' is live. Mint address:':'$'+r.symbol+' is not confirmed yet. Check Explorer before launching it again. Mint address:'));
     var m=el('div',null,M);m.className='mint';box.appendChild(m);
     var cp=el('button','cp','Copy');cp.type='button';cp.onclick=function(){copy(cp,M)};box.appendChild(cp);
-    var a=el('a',null,st.cluster==='mainnet'?'Open on Raydium':'Open on Solana Explorer (devnet)');a.href=st.cluster==='mainnet'?'https://raydium.io/launchpad/token/?mint='+M:'https://explorer.solana.com/address/'+M+'?cluster=devnet';a.target='_blank';a.rel='noopener';a.style.marginLeft='12px';box.appendChild(a);
+    var a=el('a',null,st.cluster==='mainnet'?(where==='pump'?'Open on pump.fun':'Open on Raydium'):'Open on Solana Explorer (devnet)');a.href=st.cluster==='mainnet'?(where==='pump'?'https://pump.fun/coin/':'https://raydium.io/launchpad/token/?mint=')+M:'https://explorer.solana.com/address/'+M+'?cluster=devnet';a.target='_blank';a.rel='noopener';a.style.marginLeft='12px';box.appendChild(a);
     var note=!r.ok?r.error:r.buyError?'WARNING: the coin was created but your first buy did not go through: '+r.buyError:!r.atomic?'WARNING: the launch and your first buy were separate transactions, so someone could have bought in between.':'';
     if(note){var w=el('div','note',note);w.style.marginTop='8px';box.appendChild(w)}
     var status=el('div','note','Adding it to the Launches list…');status.style.marginTop='8px';box.appendChild(status);
@@ -302,7 +337,7 @@
     // Founder wallet on mainnet: open one tab per coin now (while the click still counts), point each at GMGN once its coin exists.
     var isFounder=!!(st.founder&&pubkey&&short(pubkey)===st.founder.short),founderMain=isFounder&&st.cluster==='mainnet',tabs=[];
     if(founderMain)coins.forEach(function(){var w=null;try{w=window.open('about:blank','_blank')}catch(e){}tabs.push(w)});
-    running=true;$('go').disabled=$('rev').disabled=true;redraw();
+    var where=venue;running=true;$('go').disabled=$('rev').disabled=true;redraw();
     var token=null,sent=false;
     try{
       if(!pubkey){await connect();if(!pubkey)return}
@@ -324,9 +359,9 @@
         s2('ok','image and metadata saved');
         batch.push({id:md.json.id,name:name,symbol:sym,uri:md.json.uri,buySol:+buyOf(c)});
       }
-      var results=await window.SpamPadLaunch.launchBatch({cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
+      var results=await window.SpamPadLaunch.launchBatch({venue:where,platform:st.pump,cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
       sent=results.some(function(r){return r.ok||r.unknown});
-      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],founderMain,step));tabs[i]=null});
+      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],founderMain,step,where));tabs[i]=null});
       $('review').hidden=true;
     }catch(e){console.error(e);say((e&&e.message)||'The launch stopped. See the log.','err')}
     finally{

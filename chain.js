@@ -46,6 +46,29 @@ const PROGRAMS = { mainnet: 'LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj', devne
 const poolFor = (mint, program) => findPda([Buffer.from('pool'), b58decode(mint), b58decode(NATIVE_MINT)], program);
 const creatorVaultFor = (creator, program) => findPda([b58decode(creator), b58decode(NATIVE_MINT)], program);
 
+// pump.fun: the bonding curve of a coin and the token account that holds the curve's tokens (pump coins are Token-2022).
+const PUMP = '6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P';
+const PUMP_FEES = 'pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ';
+const TOKEN_2022 = 'TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb';
+const ATA_PROGRAM = 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL';
+const curveFor = (mint) => findPda([Buffer.from('bonding-curve'), b58decode(mint)], PUMP);
+const curveVaultFor = (mint) => findPda([b58decode(curveFor(mint)), b58decode(TOKEN_2022), b58decode(mint)], ATA_PROGRAM);
+function readCurve(b64) {
+  const d = Buffer.from(b64, 'base64');
+  if (d.length < 49) return null;
+  const u64 = (o) => d.readBigUInt64LE(o);
+  return { virtualTokens: u64(8), virtualSol: u64(16), realTokens: u64(24), realSol: u64(32), supply: u64(40), complete: d[48] === 1 };
+}
+// A pump curve in the same shape as a LaunchLab pool.
+function curvePool(mint, c) {
+  const complete = c.complete, left = c.virtualTokens - c.realTokens;
+  const progress = complete ? 100 : Math.max(0, Math.min(100, 100 - pct(c.realTokens, INITIAL_REAL_TOKENS)));
+  // SOL the curve will hold once every token on it is sold.
+  const target = !complete && left > 0n ? c.realSol + (c.virtualTokens * c.virtualSol) / left - c.virtualSol : c.realSol;
+  const priceSol = !complete && c.virtualTokens > 0n ? (Number(c.virtualSol) / 1e9) / (Number(c.virtualTokens) / 1e6) : null;
+  return { address: curveFor(mint), vault: curveVaultFor(mint), complete, migrated: false, progress, raisedSol: Number(c.realSol) / 1e9, targetSol: Number(target) / 1e9, priceSol, marketCapSol: priceSol == null ? null : priceSol * (Number(c.supply) / 1e6) };
+}
+
 // Byte offsets follow LaunchpadPool in raydium-sdk-V2 launchpad/layout.ts.
 function readPool(b64) {
   const d = Buffer.from(b64, 'base64');
@@ -95,6 +118,7 @@ async function launchScan(rpc, mint, dev) {
 }
 
 // rpc(method, params) returns the JSON-RPC result. url is only used to spot a Helius endpoint (it can count holders in one call).
+// program is the LaunchLab program, or PUMP for a pump.fun coin.
 async function coinChain(rpc, mint, dev, url, program) {
   const out = { supply: null, decimals: 6, pool: null, holders: null, holderCount: null, devHoldPct: null, top10Pct: null, errors: [] };
   const attempt = async (label, fn) => { try { return await fn(); } catch (e) { out.errors.push(label); return null; } };
@@ -103,18 +127,24 @@ async function coinChain(rpc, mint, dev, url, program) {
   let supply = 0n;
   if (sup && sup.value) { supply = BigInt(sup.value.amount); out.decimals = sup.value.decimals; out.supply = Number(sup.value.uiAmountString || sup.value.uiAmount || 0); }
 
-  const poolAddr = poolFor(mint, program);
-  const acct = await attempt('pool', () => rpc('getAccountInfo', [poolAddr, { encoding: 'base64' }]));
-  const p = acct && acct.value && acct.value.data ? readPool(acct.value.data[0]) : null;
-  if (p) {
-    const dec = 10 ** p.decimals, q = 10 ** p.quoteDecimals;
-    const complete = p.status !== 0;
-    const progress = complete ? 100 : Math.max(0, Math.min(100, pct(p.realB, p.target)));
-    // Spot price of a constant product curve, in SOL per token. Not meaningful once the pool has left the curve.
-    const left = p.virtualA - p.realA;
-    const priceSol = !complete && left > 0n ? (Number(p.virtualB + p.realB) / q) / (Number(left) / dec) : null;
-    const total = Number(p.supply) / dec;
-    out.pool = { address: poolAddr, vault: p.vaultA, complete, migrated: p.status === 2, progress, raisedSol: Number(p.realB) / q, targetSol: Number(p.target) / q, priceSol, marketCapSol: priceSol == null ? null : priceSol * total };
+  if (program === PUMP) {
+    const acct = await attempt('pool', () => rpc('getAccountInfo', [curveFor(mint), { encoding: 'base64' }]));
+    const c = acct && acct.value && acct.value.data ? readCurve(acct.value.data[0]) : null;
+    if (c) out.pool = curvePool(mint, c);
+  } else {
+    const poolAddr = poolFor(mint, program);
+    const acct = await attempt('pool', () => rpc('getAccountInfo', [poolAddr, { encoding: 'base64' }]));
+    const p = acct && acct.value && acct.value.data ? readPool(acct.value.data[0]) : null;
+    if (p) {
+      const dec = 10 ** p.decimals, q = 10 ** p.quoteDecimals;
+      const complete = p.status !== 0;
+      const progress = complete ? 100 : Math.max(0, Math.min(100, pct(p.realB, p.target)));
+      // Spot price of a constant product curve, in SOL per token. Not meaningful once the pool has left the curve.
+      const left = p.virtualA - p.realA;
+      const priceSol = !complete && left > 0n ? (Number(p.virtualB + p.realB) / q) / (Number(left) / dec) : null;
+      const total = Number(p.supply) / dec;
+      out.pool = { address: poolAddr, vault: p.vaultA, complete, migrated: p.status === 2, progress, raisedSol: Number(p.realB) / q, targetSol: Number(p.target) / q, priceSol, marketCapSol: priceSol == null ? null : priceSol * total };
+    }
   }
 
   // The biggest token accounts, with the wallet that owns each.
@@ -175,4 +205,4 @@ async function coinChain(rpc, mint, dev, url, program) {
   return out;
 }
 
-module.exports = { coinChain, PROGRAMS, NATIVE_MINT, poolFor, creatorVaultFor, readPool, findPda, b58encode, b58decode, isOnCurve };
+module.exports = { coinChain, PROGRAMS, PUMP, PUMP_FEES, curveFor, curveVaultFor, readCurve, curvePool, NATIVE_MINT, poolFor, creatorVaultFor, readPool, findPda, b58encode, b58decode, isOnCurve };

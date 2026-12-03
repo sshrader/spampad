@@ -1,0 +1,26 @@
+name: diag-pump
+on:
+  push:
+    branches: [diag/pump]
+permissions:
+  contents: read
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund && npm test && node test/guard.test.mjs && npm run build
+      - run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)" > /dev/null
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> $GITHUB_PATH
+      - run: |
+          for f in prep e2e; do npx esbuild diag/$f.mjs --bundle --platform=node --format=cjs --outfile=/tmp/$f.cjs --log-level=warning; done
+          NODE_PATH=$PWD/node_modules timeout 200 node /tmp/prep.cjs
+      - run: |
+          solana-test-validator --reset --quiet --ledger /tmp/ledger --url https://api.devnet.solana.com $(cat /tmp/clone.txt) > /tmp/validator.log 2>&1 &
+          for i in $(seq 1 90); do curl -s -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' http://127.0.0.1:8899 | grep -q ok && break; sleep 2; done
+          NODE_PATH=$PWD/node_modules timeout 300 node /tmp/e2e.cjs || { tail -30 /tmp/validator.log; exit 1; }

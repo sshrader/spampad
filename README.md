@@ -1,6 +1,6 @@
 # SpamPad
 
-Launch **1 to 3 coins at once** on **Raydium LaunchLab**, from your own wallet. One wallet approval covers the batch; each coin succeeds or fails on its own.
+Launch **1 to 3 coins at once** on **Raydium LaunchLab** or **pump.fun**, from your own wallet. One wallet approval covers the batch; each coin succeeds or fails on its own.
 
 Status: first build. **Not yet run against a live network.** Test on devnet before mainnet.
 
@@ -21,6 +21,8 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 | `PUBLIC_URL` | the site's https address, used in coin metadata |
 | `DATA_DIR` | where launches, images and metadata are kept (`/data` if present) |
 | `PLATFORM_ID` | SpamPad's own LaunchLab platform account (create it on `/admin`) |
+| `PLATFORM_WALLET` | receives SpamPad's share of pump.fun creator fees; pump.fun is off without it |
+| `PUMP_PLATFORM_BPS` | that share, in basis points; default 100 (1% of creator fees), at most 1000 |
 | `FOUNDER_WALLET` | its mainnet launches open GMGN |
 | `ADMIN_TOKEN` | password for `/admin` |
 | `TOKEN_CA`, `BLOCKED_WORDS` | optional |
@@ -34,10 +36,14 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 
 LaunchLab charges a protocol fee, a platform fee and a creator fee on each trade. Without `PLATFORM_ID`, launches use Raydium's own platform and SpamPad earns nothing. To earn the platform fee, connect your wallet on `/admin`, press **Create platform** (once per network), set `PLATFORM_ID` to the address shown and restart. Creator fees collect in one SOL vault per creator wallet and are claimed on the Creator Fees tab.
 
+**pump.fun** has no platform fee setting. Instead each launch includes a creator fee split: the launcher keeps 99% of the coin's creator fees and `PLATFORM_WALLET` gets 1%. It is 1% of the creator fees, not 1% of trades. It sits in the same transaction as the launch, the pre-signing check (`src/guard-pump.js`) allows no other split, and the server will not list a launch without it. A split coin's fees wait in its own vault until someone presses **Pay out** (Creator Fees tab or `/admin`). The platform wallet's own launches have no split.
+
+A pump.fun launch with its split only fits in one transaction with an address lookup table, which each wallet sets up once.
+
 ## How a batch works
 
 1. The wallet signs a free sign-in message; the server opens a launch session for up to 3 coins.
 2. Each coin's image and details are saved.
-3. The browser builds each launch with the Raydium SDK and checks it (`src/guard.js`): only this coin, this platform, and no more SOL than the first buy.
+3. The browser builds each launch with the Raydium or pump.fun SDK and checks it (`src/guard.js`, `src/guard-pump.js`): only this coin, and no more SOL than the first buy.
 4. Every launch is dry run, then the wallet approves them all together.
 5. The server reads each launch from the chain before listing it.

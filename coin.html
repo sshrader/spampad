@@ -40,7 +40,7 @@
   <h2>Market</h2>
   <div class="box"><div class="tiles" id="tiles"></div>
     <div id="curvebox" style="margin-top:10px">
-      <div class="row" style="justify-content:space-between;margin:0 0 4px"><b>LaunchLab curve</b><span class="note" id="curvetxt"></span></div>
+      <div class="row" style="justify-content:space-between;margin:0 0 4px"><b id="curvename">Bonding curve</b><span class="note" id="curvetxt"></span></div>
       <div class="bar"><div id="curvebar" style="width:0"></div></div>
     </div>
   </div>
@@ -73,7 +73,8 @@
   function lines(ul,list){list.forEach(function(l){var li=el('li',l.level);li.appendChild(el('i',null,l.level==='warn'?'!':l.level==='good'?'+':'>'));li.appendChild(el('span',null,l.text));ul.appendChild(li)})}
 
   function draw(j){
-    var main=j.cluster==='mainnet',oc=j.onchain||{},cv=oc.pool;
+    var main=j.cluster==='mainnet',oc=j.onchain||{},cv=oc.pool,pump=j.venue==='pump';
+    $('curvename').textContent=pump?'pump.fun curve':'LaunchLab curve';
     document.title=j.name+' ($'+j.symbol+') · SpamPad';
     var n=$('net');n.textContent=main?'Solana Mainnet':'Solana Devnet';n.className=main?'main':'';
     $('pic').src=/^\/images\/[a-f0-9]{16}\.png$/.test(j.image||'')?j.image:'/favicon.svg';$('pic').alt=j.name;
@@ -81,10 +82,11 @@
     var chips=$('chips');chips.textContent='';
     if(j.founder)chips.appendChild(el('span','chip good','Launched by the SpamPad founder wallet'));
     chips.appendChild(el('span','chip'+(cv&&cv.complete?' good':''),cv?(cv.complete?'Curve filled':'On the bonding curve'):'Pool not read'));
+    chips.appendChild(el('span','chip',pump?'pump.fun':'Raydium LaunchLab'));
     $('desc').textContent=j.description||'';
     var ul=$('notes');ul.textContent='';lines(ul,j.notes||[]);
     var L=$('links');L.textContent='';
-    ext(L,main?'https://raydium.io/launchpad/token/?mint='+j.mint:addr(j.cluster,j.mint),main?'Trade on Raydium':'Open on Solana Explorer (devnet)','btn go');
+    ext(L,main?(pump?'https://pump.fun/coin/':'https://raydium.io/launchpad/token/?mint=')+j.mint:addr(j.cluster,j.mint),main?(pump?'Trade on pump.fun':'Trade on Raydium'):'Open on Solana Explorer (devnet)','btn go');
     if(j.twitter)ext(L,j.twitter,'X / Twitter');
     if(j.website)ext(L,j.website,'Website');
     var cp=el('button','btn','Copy mint');cp.type='button';copy(cp,j.mint);L.appendChild(cp);
@@ -97,7 +99,7 @@
     T.appendChild(tile('Dev holds',pct(oc.devHoldPct),'of supply, now'));
     T.appendChild(tile('Top 10',pct(oc.top10Pct),'of supply, curve excluded'));
     $('curvebox').hidden=!cv;
-    if(cv){$('curvebar').style.width=cv.progress+'%';$('curvetxt').textContent=cv.complete?(cv.migrated?'Moved to a Raydium pool':'Filled, waiting to move'):cv.progress.toFixed(1)+'% filled'}
+    if(cv){$('curvebar').style.width=cv.progress+'%';$('curvetxt').textContent=cv.complete?(pump?'Filled, trades on PumpSwap once moved':cv.migrated?'Moved to a Raydium pool':'Filled, waiting to move'):cv.progress.toFixed(1)+'% filled'}
 
     var H=$('holders');H.textContent='';
     (oc.holders||[]).forEach(function(h,i){
@@ -116,6 +118,7 @@
     function row(k,fn){D.appendChild(el('dt',null,k));var dd=el('dd');fn(dd);D.appendChild(dd)}
     row('Dev wallet',function(dd){var a=el('a',null,short(j.dev));a.href=addr(j.cluster,j.dev);a.target='_blank';a.rel='noopener';dd.appendChild(a);var b=el('button','cp','Copy');b.type='button';copy(b,j.dev);dd.appendChild(b)});
     row('Dev holding',function(dd){dd.textContent=oc.devHoldPct==null?'not read':pct(oc.devHoldPct)+' of supply'});
+    if(pump)row('Creator fees',function(dd){dd.textContent=j.shareBps?((10000-j.shareBps)/100)+'% to the dev, '+(j.shareBps/100)+'% to SpamPad':'to the dev wallet'});
     row('Launched',function(dd){dd.textContent=new Date(j.launchedAt).toLocaleString()});
     row('Launch transaction',function(dd){var a=el('a',null,j.signature.slice(0,8)+'…');a.href='https://explorer.solana.com/tx/'+j.signature+(main?'':'?cluster=devnet');a.target='_blank';a.rel='noopener';dd.appendChild(a)});
     row('Mint',function(dd){dd.textContent=j.mint});
