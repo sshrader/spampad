@@ -7,7 +7,9 @@ const path = require('path');
 const key = () => (process.env.OPENAI_API_KEY || '').trim();
 const base = () => (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(/\/+$/, '');
 const cf = () => {
-  const account = (process.env.CLOUDFLARE_ACCOUNT_ID || '').trim(), token = (process.env.CLOUDFLARE_API_TOKEN || '').trim();
+  // Pasted values often carry quotes or the word Bearer.
+  const clean = (v) => String(v || '').trim().replace(/^["']+|["']+$/g, '').replace(/^Bearer\s+/i, '').trim();
+  const account = clean(process.env.CLOUDFLARE_ACCOUNT_ID), token = clean(process.env.CLOUDFLARE_API_TOKEN);
   return account && token ? { account, token } : null;
 };
 const provider = () => (cf() ? 'cloudflare' : key() ? 'openai' : null);
@@ -39,13 +41,18 @@ async function post(label, url, token, body, timeout) {
   if (r.status === 401 || r.status === 403) throw fail(502, 'The AI service rejected the server\'s key. The site owner needs to check it.');
   if (r.status === 429) throw fail(429, 'The AI service is busy or its allowance is used up. Try again later.');
   if (/moderation|safety|content_policy|nsfw|flagged/i.test([err.code, err.type, err.message].join(' '))) throw fail(422, 'The AI declined that description. Try different wording.');
-  throw fail(502, 'The AI request failed. Try again.');
+  // The status and error code are safe to show, and say what to fix without opening the server log.
+  throw Object.assign(fail(502, 'The AI request failed (error ' + r.status + (err.code ? ', code ' + String(err.code).slice(0, 40) : '') + '). Try again.'), { upstream: r.status });
 }
 const openai = (route, body, timeout) => post('openai' + route, base() + route, key(), body, timeout);
 async function cloudflare(model, body, timeout) {
   const c = cf(), root = (process.env.CLOUDFLARE_BASE_URL || 'https://api.cloudflare.com/client/v4').replace(/\/+$/, '');
-  const j = await post('cloudflare ' + model, root + '/accounts/' + encodeURIComponent(c.account) + '/ai/run/' + model, c.token, body, timeout);
-  return j.result || {};
+  try {
+    return (await post('cloudflare ' + model, root + '/accounts/' + encodeURIComponent(c.account) + '/ai/run/' + model, c.token, body, timeout)).result || {};
+  } catch (e) {
+    if (e.upstream && !/^[0-9a-f]{32}$/i.test(c.account)) throw fail(502, 'CLOUDFLARE_ACCOUNT_ID does not look right. It is 32 letters and numbers, not an email or a name.');
+    throw e;
+  }
 }
 
 const RULES = 'Never use or imitate real brands, companies, products, real people, celebrities, politicians, existing coins or tickers, or characters and mascots owned by anyone. Never promise or hint at price gains. Nothing hateful, sexual or violent.';
@@ -61,7 +68,16 @@ async function ideas(idea) {
   ];
   let out;
   if (provider() === 'cloudflare') {
-    out = (await cloudflare(process.env.CLOUDFLARE_TEXT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages, max_tokens: 900, response_format: { type: 'json_schema', json_schema: SCHEMA } }, 40000)).response;
+    const model = process.env.CLOUDFLARE_TEXT_MODEL || '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+    const ask = async (extra, msgs) => (await cloudflare(model, Object.assign({ messages: msgs, max_tokens: 900 }, extra), 40000)).response;
+    try { out = await ask({ response_format: { type: 'json_schema', json_schema: SCHEMA } }, messages); }
+    catch (e) {
+      // JSON mode can refuse a request the model would otherwise answer, so ask once more in plain text.
+      if (!e.upstream) throw e;
+      const plain = [{ role: 'system', content: messages[0].content + ' Answer with only this JSON and nothing else: {"coins":[{"name":"","ticker":"","description":"","logo":""}]}' }, messages[1]];
+      out = await ask({}, plain);
+    }
+    if (typeof out === 'string') out = out.slice(out.indexOf('{'), out.lastIndexOf('}') + 1);
   } else {
     const j = await openai('/chat/completions', { model: process.env.AI_TEXT_MODEL || 'gpt-6-luna', messages, response_format: { type: 'json_schema', json_schema: { name: 'coins', strict: true, schema: SCHEMA } } }, 40000);
     out = j.choices && j.choices[0] && j.choices[0].message.content;

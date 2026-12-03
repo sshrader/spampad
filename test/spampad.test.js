@@ -113,6 +113,9 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
     req.on('end', () => {
       cfAsked.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(d) });
       res.setHeader('Content-Type', 'application/json');
+      const body = cfAsked[cfAsked.length - 1].body;
+      if (body.response_format && /strict/.test(body.messages[1].content)) { res.statusCode = 400; return res.end(JSON.stringify({ success: false, errors: [{ code: 5025, message: "JSON Mode couldn't be met" }] })); }
+      if (body.messages && /strict/.test(body.messages[1].content)) return res.end(JSON.stringify({ success: true, result: { response: 'Sure:\n```json\n{"coins":[{"name":"Plain","ticker":"PLN","description":"x","logo":"y"}]}\n```' } }));
       if (exhausted) { res.statusCode = 429; return res.end(JSON.stringify({ success: false, errors: [{ message: 'daily free allocation used' }] })); }
       const result = req.url.includes('flux') ? { image: '/9j/' + 'A'.repeat(40) } : { response: { coins: [{ name: 'Leaf Two', ticker: 'LEAF2', description: 'More leaves.', logo: 'a leaf' }] } };
       res.end(JSON.stringify({ success: true, result }));
@@ -125,6 +128,9 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   check('Cloudflare gets the account and token', cfAsked[0].url.startsWith('/accounts/acct123/ai/run/@cf/meta/') && cfAsked[0].auth === 'Bearer cf-token');
   const cfArt = await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' });
   check('a Cloudflare logo comes back as a JPEG', cfArt.status === 200 && cfArt.json.image.startsWith('data:image/jpeg;base64,'), JSON.stringify(cfArt.json));
+  process.env.CLOUDFLARE_ACCOUNT_ID = 'a'.repeat(32);
+  const retried = await post('/api/ai/ideas', { idea: 'strict cabbages' });
+  check('a refused JSON mode is retried in plain text', retried.status === 200 && retried.json.coins[0].symbol === 'PLN', JSON.stringify(retried.json));
   exhausted = true;
   check('a used-up allowance is reported', (await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' })).status === 429);
   fakeCf.close();
