@@ -74,7 +74,7 @@ export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
       if (height > lastValidBlockHeight) {
         const last = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
         if (last && !last.err) return sig;
-        throw Object.assign(new Error('The transaction expired before it was confirmed, so nothing happened. Try again and approve it promptly.'), { signature: sig, failed: true });
+        throw Object.assign(new Error('The transaction expired before it was confirmed, so nothing happened. Try again and approve it promptly.'), { signature: sig, failed: true, expired: true, stale });
       }
     }
     await wait(1200);
@@ -94,9 +94,19 @@ export async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
   // A transaction is only good for about a minute, so that minute starts just before the wallet is asked.
   latest = await conn.getLatestBlockhash('confirmed');
   tx.recentBlockhash = latest.blockhash;
-  const signed = await phase(step, 'Approve ' + what + ' (within a minute)', async (done) => { const s = await wallet.signTransaction(tx); done('ok', 'Signed'); return s; });
+  let seconds = 0;
+  const signed = await phase(step, 'Approve ' + what + ' (within a minute)', async (done) => {
+    const asked = Date.now(), s = await wallet.signTransaction(tx);
+    seconds = Math.round((Date.now() - asked) / 1000); done('ok', 'Signed after ' + seconds + ' s'); return s;
+  });
   return await phase(step, 'Send ' + what, async (done) => {
-    const sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight);
+    let sig;
+    try { sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight); }
+    catch (e) {
+      // What is needed to tell a slow approval from a wallet or RPC problem.
+      if (e.expired) e.message += ' [approved after ' + seconds + ' s; wallet ' + (signed.recentBlockhash === latest.blockhash ? 'kept' : 'CHANGED') + ' the blockhash; RPC did not know it ' + e.stale + ' times; signature ' + e.signature + ']';
+      throw e;
+    }
     done('ok', 'Confirmed', explorerTx(cfg, sig));
     return sig;
   });
