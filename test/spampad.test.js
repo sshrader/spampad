@@ -135,8 +135,10 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   const empty = await post('/api/ai/ideas', { idea: 'hollow cabbages' });
   check('an empty JSON mode answer is retried', empty.status === 200 && empty.json.coins[0].symbol === 'GRPE', JSON.stringify(empty.json));
   const kept = await post('/api/ai/ideas', { keepName: true, idea: 'My Own Name', about: 'cabbages' });
-  check('a typed name is kept', kept.status === 200 && kept.json.coins.every((c) => c.name === 'My Own Name') && kept.json.coins[0].symbol === 'LEAF2', JSON.stringify(kept.json));
+  check('a typed name is kept', kept.status === 200 && kept.json.coins.every((c) => c.name === 'My Own Name') && kept.json.coins.length === 3 && kept.json.coins.every((c) => c.symbol.startsWith('M') || c.symbol.startsWith('O') || c.symbol.startsWith('N')), JSON.stringify(kept.json));
   check('the model is told the name', cfAsked[cfAsked.length - 1].body.messages[1].content === 'Coin name: My Own Name\nAbout the coin: cabbages');
+  const spam = await post('/api/ai/ideas', { keepName: true, idea: 'Spammer' });
+  check('tickers come from the typed name', spam.status === 200 && spam.json.coins.map((c) => c.symbol).join() === 'SPAMMER,SPMMR,SPAM', JSON.stringify(spam.json));
   exhausted = true;
   check('a used-up allowance is reported', (await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' })).status === 429);
   fakeCf.close();

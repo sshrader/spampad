@@ -199,6 +199,21 @@ async function aiGate(req, res, kind, perHour) {
   return await jsonBody(req, res, 2000) || null;
 }
 const spent = (res) => send(res, 429, { error: 'The AI has reached its limit for today. You can still fill in coins yourself.' });
+// A ticker for a typed name must come from it: same first letter as one of its words, and its letters in order.
+function fromName(symbol, name) {
+  const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean), flat = words.join(''), s = symbol.replace(/\d+$/, '') || symbol;
+  if (!flat) return true; // a name with no latin letters or digits gives nothing to compare with
+  if (!words.some((w) => w[0] === s[0])) return false;
+  let at = 0;
+  return [...s].every((ch) => (at = flat.indexOf(ch, at) + 1) > 0);
+}
+// Plain tickers made from the name, used when the AI strays from it.
+function nameTickers(name) {
+  const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean), flat = words.join('');
+  const bare = flat.slice(0, 1) + flat.slice(1).replace(/[AEIOU]/g, '');
+  const all = [flat.slice(0, 10), bare.slice(0, 5), flat.slice(0, 4), words.map((w) => w[0]).join('') + words[words.length - 1]?.slice(1, 4), flat.slice(0, 5), flat.slice(0, 3)];
+  return [...new Set(all.map((t) => String(t || '').slice(0, 10)).filter((t) => t.length >= 2))];
+}
 async function aiIdeas(req, res) {
   const b = await aiGate(req, res, 'ideas', 20); if (!b) return;
   // keepName: "idea" is the launcher's own coin name, which stays exactly as typed.
@@ -211,7 +226,13 @@ async function aiIdeas(req, res) {
     const seen = new Set();
     const raw = await ai.ideas(idea, keep);
     const coins = raw.map((c) => ({ name: keep ? idea : text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
-      .filter((c) => c.name && c.symbol && !badWords(c.name) && !badWords(c.symbol) && !badWords(c.description) && !seen.has(c.symbol) && seen.add(c.symbol)).slice(0, 3);
+      .filter((c) => c.name && c.symbol && (!keep || fromName(c.symbol, idea)) && !badWords(c.name) && !badWords(c.symbol) && !badWords(c.description) && !seen.has(c.symbol) && seen.add(c.symbol)).slice(0, 3);
+    if (keep) {
+      for (const symbol of nameTickers(idea)) {
+        if (coins.length >= 3) break;
+        if (!seen.has(symbol) && !badWords(symbol) && seen.add(symbol)) coins.push({ name: idea, symbol, description: keep.about, logo: keep.about || 'an original emblem that suits the name ' + idea });
+      }
+    }
     if (!coins.length) {
       console.log('ai ideas: all ' + raw.length + ' suggestions were filtered out: ' + JSON.stringify(raw).slice(0, 300));
       return send(res, 502, { error: 'All ' + raw.length + ' suggestions were filtered out (unreadable ticker or a blocked word). Try again.' });
@@ -220,7 +241,7 @@ async function aiIdeas(req, res) {
   } catch (e) { if (!e.expose) throw e; send(res, e.status, { error: e.message }); }
 }
 async function aiLogo(req, res) {
-  const b = await aiGate(req, res, 'logos', 12); if (!b) return;
+  const b = await aiGate(req, res, 'logos', 30); if (!b) return;
   const name = text(b.name, 32), brief = text(b.brief, 300);
   if (!name || !brief) return send(res, 400, { error: 'Missing the coin name or logo description.' });
   if (badWords(name) || badWords(brief)) return send(res, 400, { error: 'That description is not allowed here.' });

@@ -20,6 +20,7 @@
   /* ---------- 1 to 3 coin forms ---------- */
   function maxBatch(){return (st&&st.maxBatch)||3}
   function q(c,s){return c.box.querySelector(s)}
+  var cards=null,search=0; // AI suggestion cards on screen
   function symbolOf(c){return q(c,'.tk').value.trim().toUpperCase().replace(/^\$/,'')}
   function buyOf(c){var v=q(c,'.buy').value.trim().replace(',','.')||'0';return /^\./.test(v)?'0'+v:v}
   // Three slots at the top show the batch as it fills. An empty slot adds a coin.
@@ -41,6 +42,7 @@
     var total=coins.reduce(function(s,c){return s+(+buyOf(c)||0)},0);
     $('summary').textContent=coins.length+' coin'+(coins.length>1?'s':'')+' · first buys '+(+total.toFixed(3))+' SOL';
     $('go').textContent='Launch '+coins.length+' coin'+(coins.length>1?'s':'');
+    if(cards)markCards();
   }
   function squareTo(im,px){var c=document.createElement('canvas');c.width=c.height=px;var x=c.getContext('2d'),s=Math.min(im.width,im.height);x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,px,px);return c.toDataURL('image/png')}
   // The image is squared to a PNG in the browser.
@@ -66,6 +68,7 @@
     if(coins.length>=maxBatch())return;
     var box=$('coinform').content.firstElementChild.cloneNode(true),c={box:box,logo:null,token:0};
     coins.push(c);$('coins').appendChild(box);
+    if($('aiall').checked)q(c,'.nm').value=$('ainame').value.trim();
     q(c,'.logofile').addEventListener('change',function(){pickImage(c)});
     q(c,'.aifill').addEventListener('click',function(){fillCoin(c)});
     box.addEventListener('input',function(){$('review').hidden=true;redraw()});
@@ -78,66 +81,83 @@
   /* ---------- AI ideas: suggestions that can be put into the slots ---------- */
   function aiSay(t,cls){var m=$('aimsg');m.textContent=t||'';m.className='msg'+(cls?' '+cls:'')}
   function isBlank(c){return !c.logo&&!q(c,'.nm').value.trim()&&!q(c,'.tk').value.trim()}
-  // Puts one suggestion into the first untouched form, or a new slot.
-  function useIdea(idea){
-    if(running)return;
-    var c=idea.coin&&coins.indexOf(idea.coin)>=0?idea.coin:coins.filter(isBlank)[0];
-    if(!c){if(coins.length>=maxBatch()){aiSay('All '+maxBatch()+' slots are full. Remove a coin first.','err');return}addCoin();c=coins[coins.length-1]}
-    idea.coin=c;
-    q(c,'.nm').value=idea.name;q(c,'.tk').value=idea.symbol;q(c,'.ds').value=idea.description;
-    if(idea.image){q(c,'.logofile').value='';loadImage(c,idea.image,function(){})}
-    $('review').hidden=true;redraw();aiSay('$'+idea.symbol+' is in slot '+(coins.indexOf(c)+1)+'.'+(idea.image||c.logo?'':' It still needs a logo.'),'ok');
-  }
-  // Keeps the typed name and fills in a ticker and logo for it.
-  async function fillCoin(c){
-    var b=q(c,'.aifill'),name=q(c,'.nm').value.trim();if(b.disabled||running)return;
-    function note(t,cls){var m=q(c,'.aifillmsg');m.textContent=t||'';m.className='aifillmsg msg'+(cls?' '+cls:'')}
-    function stale(){return running||coins.indexOf(c)<0||q(c,'.nm').value.trim()!==name}
-    function end(t,cls){b.disabled=false;b.textContent='Make ticker and logo';note(t,cls)}
-    if(!name){note('Type the coin name first.','err');q(c,'.nm').focus();return}
-    b.disabled=true;b.textContent='Picking a ticker…';note('');
-    var r=await post('/api/ai/ideas',{keepName:true,idea:name,about:q(c,'.ds').value.trim()},null,60000);
-    if(stale())return end('');
-    if(!r.ok)return end(r.json.error||'Could not get a ticker.','err');
-    var taken=coins.filter(function(o){return o!==c}).map(symbolOf);
-    var pick=(r.json.coins||[]).filter(function(i){return taken.indexOf(i.symbol)<0})[0];
-    if(!pick)return end('Those tickers are used by your other coins. Try again.','err');
-    q(c,'.tk').value=pick.symbol;if(!q(c,'.ds').value.trim())q(c,'.ds').value=pick.description;
+  // "Use for all coins": the name typed in the AI box goes on every coin, including ones added later.
+  function sharedName(){return $('aiall').checked?$('ainame').value.trim():''}
+  function applyName(fill){
+    var n=sharedName();if(!n||running)return;
+    if(fill)while(coins.length<maxBatch())addCoin();
+    coins.forEach(function(c){q(c,'.nm').value=n});
     $('review').hidden=true;redraw();
-    b.textContent='Drawing the logo…';
-    var token=c.token,l=await post('/api/ai/logo',{name:name,brief:pick.logo||pick.description||name},null,130000);
-    if(stale()||c.token!==token)return end('');
-    if(!l.ok||!/^data:image\/(png|jpeg);base64,/.test(l.json.image||''))return end('$'+pick.symbol+' is filled in, but the logo failed: '+(l.json.error||'try again.'),'err');
-    q(c,'.logofile').value='';loadImage(c,l.json.image,function(){});$('review').hidden=true;
-    end('$'+pick.symbol+' and a logo are filled in. Press again for another.','ok');
+  }
+  $('aiall').addEventListener('change',function(){
+    if(this.checked&&!$('ainame').value.trim()){aiSay('Type a coin name and it goes on all '+maxBatch()+' coins.');return}
+    applyName(true);aiSay(this.checked?'The name is on all '+coins.length+' coins.':'',this.checked?'ok':'');
+  });
+  $('ainame').addEventListener('input',function(){applyName(false)});
+  $('ainame').addEventListener('change',function(){applyName(true)});
+
+  cards=[];
+  function setLogo(c,url){q(c,'.logofile').value='';if(url)loadImage(c,url,function(){});else{c.token++;showImage(c,null)}$('review').hidden=true}
+  function holds(i){return i.coin&&coins.indexOf(i.coin)>=0&&symbolOf(i.coin)===i.symbol}
+  // Puts one suggestion's ticker and logo into the chosen slot.
+  function useIdea(idea,n){
+    if(running)return;
+    while(coins.length<=n&&coins.length<maxBatch())addCoin();
+    var c=coins[n];if(!c)return;
+    // Each coin needs its own ticker, so choosing another slot moves it.
+    coins.forEach(function(o){if(o!==c&&symbolOf(o)===idea.symbol){q(o,'.tk').value='';setLogo(o,null)}});
+    cards.forEach(function(k){if(k.idea!==idea&&k.idea.coin===c)k.idea.coin=null});
+    idea.coin=c;
+    q(c,'.nm').value=sharedName()||idea.name;q(c,'.tk').value=idea.symbol;
+    if(!q(c,'.ds').value.trim()||q(c,'.ds').value===c.aiText){q(c,'.ds').value=c.aiText=idea.description}
+    setLogo(c,idea.image||null);redraw();
+    aiSay('$'+idea.symbol+' is in slot '+(n+1)+'.'+(idea.image?'':' Its logo will appear when it is ready.'),'ok');
+    if(!idea.image)idea.draw();
+  }
+  function markCards(){
+    cards.forEach(function(k){k.slots.forEach(function(b,i){var on=holds(k.idea)&&coins.indexOf(k.idea.coin)===i;b.classList.toggle('go',!!on);b.setAttribute('aria-pressed',on?'true':'false');b.disabled=running||i>=maxBatch()})});
   }
   function ideaCard(idea){
     var card=el('div','aicard'),pic=el('div','aipic','No logo yet');card.appendChild(pic);
     card.appendChild(el('b',null,idea.name));card.appendChild(el('span','tick','$'+idea.symbol));card.appendChild(el('p','note',idea.description));
-    var row=el('div','row'),mk=el('button','btn','Make logo'),use=el('button','btn go','Use this coin');mk.type=use.type='button';row.appendChild(mk);row.appendChild(use);card.appendChild(row);
-    use.addEventListener('click',function(){useIdea(idea)});
-    mk.addEventListener('click',async function(){
-      mk.disabled=true;mk.textContent='Drawing…';aiSay('');
-      var r=await post('/api/ai/logo',{name:idea.name,brief:idea.logo||idea.description},null,130000);
-      mk.disabled=false;
-      if(!r.ok||!/^data:image\/(png|jpeg);base64,/.test(r.json.image||'')){mk.textContent='Make logo';aiSay(r.json.error||'Could not make a logo.','err');return}
-      idea.image=r.json.image;pic.textContent='';pic.style.backgroundImage='url('+idea.image+')';mk.textContent='New logo';
-      // Already in a slot: give that coin the new logo.
-      var c=idea.coin;if(c&&!running&&coins.indexOf(c)>=0&&symbolOf(c)===idea.symbol){q(c,'.logofile').value='';loadImage(c,idea.image,function(){});$('review').hidden=true}
-    });
+    var mk=el('button','btn','Make logo');mk.type='button';var top=el('div','row');top.appendChild(mk);card.appendChild(top);
+    var row=el('div','row slotrow'),slots=[];row.appendChild(el('span','note','Use in'));
+    for(var i=0;i<maxBatch();i++){(function(i){var b=el('button','btn','Slot '+(i+1));b.type='button';b.addEventListener('click',function(){useIdea(idea,i)});slots.push(b);row.appendChild(b)})(i)}
+    card.appendChild(row);
+    var busy=null;
+    // One drawing at a time per card; resolves to false if no logo could be made.
+    idea.draw=function(){
+      if(busy)return busy;
+      mk.disabled=true;mk.textContent='Drawing…';if(!idea.image)pic.textContent='Drawing…';
+      busy=post('/api/ai/logo',{name:idea.name,brief:idea.logo||idea.description||idea.name},null,130000).then(function(r){
+        busy=null;mk.disabled=false;
+        if(!r.ok||!/^data:image\/(png|jpeg);base64,/.test(r.json.image||'')){mk.textContent=idea.image?'New logo':'Make logo';if(!idea.image)pic.textContent='No logo yet';aiSay(r.json.error||'Could not make a logo.','err');return false}
+        idea.image=r.json.image;pic.textContent='';pic.style.backgroundImage='url('+idea.image+')';mk.textContent='New logo';
+        // Already in a slot: give that coin the new logo.
+        if(!running&&holds(idea))setLogo(idea.coin,idea.image);
+        return true;
+      });
+      return busy;
+    };
+    mk.addEventListener('click',function(){aiSay('');idea.draw()});
+    cards.push({idea:idea,slots:slots});
     return card;
   }
   async function getIdeas(){
-    var idea=$('aiidea').value.trim(),b=$('aigo');if(b.disabled)return;
-    if(idea.length<3){aiSay('Describe your idea in a few words.','err');return}
-    b.disabled=true;b.textContent='Thinking…';aiSay('');
-    var r=await post('/api/ai/ideas',{idea:idea},null,60000);
-    b.disabled=false;b.textContent='Get ideas';
+    var theme=$('aiidea').value.trim(),name=$('ainame').value.trim(),b=$('aigo');if(b.disabled)return;
+    if(!name&&theme.length<3){aiSay('Describe your idea or type a coin name.','err');return}
+    applyName(true);
+    var my=++search;b.disabled=true;b.textContent='Thinking…';aiSay('');
+    var r=await post('/api/ai/ideas',name?{keepName:true,idea:name,about:theme}:{idea:theme},null,60000);
+    b.disabled=false;b.textContent='Get tickers and logos';
     if(!r.ok){aiSay(r.json.error||'Could not get ideas.','err');return}
-    var box=$('aicards');box.textContent='';(r.json.coins||[]).forEach(function(c){box.appendChild(ideaCard(c))});$('aifine').hidden=false;
+    var box=$('aicards');box.textContent='';cards=[];(r.json.coins||[]).forEach(function(c){box.appendChild(ideaCard(c))});$('aifine').hidden=false;markCards();
+    // Draw the logos one after another, so each ticker can be picked with its picture.
+    var list=cards.slice();
+    for(var i=0;i<list.length&&my===search;i++){if(!list[i].idea.image&&!(await list[i].idea.draw()))break}
   }
   $('aigo').addEventListener('click',getIdeas);
-  $('aiidea').addEventListener('keydown',function(e){if(e.key==='Enter')getIdeas()});
+  ['aiidea','ainame'].forEach(function(id){$(id).addEventListener('keydown',function(e){if(e.key==='Enter')getIdeas()})});
 
   /* ---------- state from the server ---------- */
   function ago(at){var s=Math.max(0,Math.round((Date.now()-at)/1000));if(s<45)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'}

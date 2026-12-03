@@ -32,8 +32,11 @@
     <div class="step" id="aibox" hidden>
       <h3>AI ideas</h3>
       <div class="in">
-        <label for="aiidea" class="note">Describe your idea. You get names, tickers and logos, and pick which go in your slots.</label>
-        <div class="aiask"><input type="text" id="aiidea" maxlength="300" placeholder="A sleepy robot that farms moon cabbages"><button class="btn go" id="aigo" type="button">Get ideas</button></div>
+        <p class="note">Say what your coin is about, name it if you like, then put a ticker and logo into slot 1, 2 or 3.</p>
+        <div class="aifield"><label for="aiidea">Your idea</label><input type="text" id="aiidea" maxlength="300" placeholder="A sleepy robot that farms moon cabbages"></div>
+        <div class="aifield"><label for="ainame">Coin Name</label><input type="text" id="ainame" maxlength="32" placeholder="Leave empty and AI suggests names" autocomplete="off">
+          <label class="check"><input type="checkbox" id="aiall"> Use for all coins</label></div>
+        <div class="aiask"><button class="btn go" id="aigo" type="button">Get tickers and logos</button></div>
         <div class="msg" id="aimsg"></div>
         <div class="aicards" id="aicards"></div>
         <p class="note" id="aifine" hidden>AI suggestions can resemble existing names or art. Check them yourself before launching.</p>
