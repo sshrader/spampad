@@ -155,6 +155,12 @@ export async function platformFees(cluster, programId, platformId) {
   return vaultBalance(conn, v.key);
 }
 
+// A claim states its own compute limit and priority fee, so the wallet has less to work out before it shows the fee.
+function setBudget(tx, cfg) {
+  if (tx.instructions.some((i) => i.programId.equals(ComputeBudgetProgram.programId))) return;
+  tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitLimit({ units: 200000 }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: cfg.priority || 10000 }));
+}
+
 // Fees arrive as wrapped SOL. Closing that account in the same transaction turns it back into ordinary SOL.
 const unwrap = (userKey) => createCloseAccountInstruction(getAssociatedTokenAddressSync(NATIVE_MINT, userKey, false, TOKEN_PROGRAM_ID), userKey, userKey);
 
@@ -166,7 +172,7 @@ export async function claimCreatorFees({ cluster, programId, wallet, user }, ste
   const { transaction } = await raydium.launchpad.claimCreatorFee({ programId: program, mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
   if ((await liveVault(conn, pair)).upgraded) swapKeys(transaction.instructions, program, [pair]);
   transaction.add(unwrap(userKey));
-  if (cfg.priority) transaction.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: cfg.priority }));
+  setBudget(transaction, cfg);
   return signAndSend(step, conn, cfg, wallet, userKey, transaction, 'claim');
 }
 
@@ -178,6 +184,7 @@ export async function claimPlatformFees({ cluster, programId, platformId, wallet
   const { transaction } = await raydium.launchpad.claimVaultPlatformFee({ programId: program, platformId: new PublicKey(platformId), mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
   if ((await liveVault(conn, pair)).upgraded) swapKeys(transaction.instructions, program, [pair]);
   transaction.add(unwrap(userKey));
+  setBudget(transaction, cfg);
   return signAndSend(step, conn, cfg, wallet, userKey, transaction, 'platform fee claim');
 }
 
