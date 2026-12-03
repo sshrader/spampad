@@ -1,6 +1,6 @@
 // Loads the built browser bundle in a bare browser-like context, so a bundle that cannot start never ships unnoticed.
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
-const ctx = { console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, fetch, Headers, Request, Response, WebSocket: globalThis.WebSocket, crypto: globalThis.crypto, atob, btoa };
+const ctx = { console, setTimeout, clearTimeout, setInterval, clearInterval, queueMicrotask, TextEncoder, TextDecoder, URL, URLSearchParams, AbortController, fetch, Headers, Request, Response, WebSocket: globalThis.WebSocket, crypto: globalThis.crypto, atob, btoa, structuredClone };
 ctx.window = ctx.self = ctx.globalThis = ctx;
 ctx.location = { origin: 'http://localhost', protocol: 'http:', host: 'localhost' };
 ctx.navigator = { userAgent: 'test' };
