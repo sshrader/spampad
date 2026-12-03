@@ -105,6 +105,30 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   check('non-JSON posts are refused', (await fetch(base + '/api/ai/ideas', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{"idea":"cabbages"}' })).status === 415);
   fakeAi.close();
 
+  // Cloudflare takes over when its two settings are present.
+  const cfAsked = [];
+  let exhausted = false;
+  const fakeCf = http.createServer((req, res) => {
+    let d = ''; req.on('data', (x) => (d += x));
+    req.on('end', () => {
+      cfAsked.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(d) });
+      res.setHeader('Content-Type', 'application/json');
+      if (exhausted) { res.statusCode = 429; return res.end(JSON.stringify({ success: false, errors: [{ message: 'daily free allocation used' }] })); }
+      const result = req.url.includes('flux') ? { image: '/9j/' + 'A'.repeat(40) } : { response: { coins: [{ name: 'Leaf Two', ticker: 'LEAF2', description: 'More leaves.', logo: 'a leaf' }] } };
+      res.end(JSON.stringify({ success: true, result }));
+    });
+  });
+  await new Promise((ok) => fakeCf.listen(0, '127.0.0.1', ok));
+  Object.assign(process.env, { CLOUDFLARE_ACCOUNT_ID: 'acct123', CLOUDFLARE_API_TOKEN: 'cf-token', CLOUDFLARE_BASE_URL: 'http://127.0.0.1:' + fakeCf.address().port, AI_DAILY_LOGOS: '10' });
+  const cfIdeas = await post('/api/ai/ideas', { idea: 'moon cabbages' });
+  check('Cloudflare ideas are read', cfIdeas.status === 200 && cfIdeas.json.coins[0].symbol === 'LEAF2', JSON.stringify(cfIdeas.json));
+  check('Cloudflare gets the account and token', cfAsked[0].url.startsWith('/accounts/acct123/ai/run/@cf/meta/') && cfAsked[0].auth === 'Bearer cf-token');
+  const cfArt = await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' });
+  check('a Cloudflare logo comes back as a JPEG', cfArt.status === 200 && cfArt.json.image.startsWith('data:image/jpeg;base64,'), JSON.stringify(cfArt.json));
+  exhausted = true;
+  check('a used-up allowance is reported', (await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' })).status === 429);
+  fakeCf.close();
+
   server.close(); rpc.close();
   console.log(failed ? failed + ' FAILED' : 'All tests passed');
   process.exit(failed ? 1 : 0);

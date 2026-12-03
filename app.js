@@ -96,7 +96,7 @@
       mk.disabled=true;mk.textContent='Drawing…';aiSay('');
       var r=await post('/api/ai/logo',{name:idea.name,brief:idea.logo||idea.description},null,130000);
       mk.disabled=false;
-      if(!r.ok||!/^data:image\/png;base64,/.test(r.json.image||'')){mk.textContent='Make logo';aiSay(r.json.error||'Could not make a logo.','err');return}
+      if(!r.ok||!/^data:image\/(png|jpeg);base64,/.test(r.json.image||'')){mk.textContent='Make logo';aiSay(r.json.error||'Could not make a logo.','err');return}
       idea.image=r.json.image;pic.textContent='';pic.style.backgroundImage='url('+idea.image+')';mk.textContent='New logo';
       // Already in a slot: give that coin the new logo.
       var c=idea.coin;if(c&&!running&&coins.indexOf(c)>=0&&symbolOf(c)===idea.symbol){q(c,'.logofile').value='';loadImage(c,idea.image,function(){});$('review').hidden=true}

@@ -24,9 +24,11 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 | `FOUNDER_WALLET` | its mainnet launches open GMGN |
 | `ADMIN_TOKEN` | password for `/admin` |
 | `TOKEN_CA`, `BLOCKED_WORDS` | optional |
-| `OPENAI_API_KEY` | turns on AI ideas (names, tickers, logos) |
+| `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` | turn on AI ideas with Cloudflare Workers AI (free daily allowance) |
+| `OPENAI_API_KEY` | turns on AI ideas with OpenAI, used only if the Cloudflare pair is not set |
+| `CLOUDFLARE_TEXT_MODEL`, `CLOUDFLARE_IMAGE_MODEL` | default Llama 3.3 70B (fast) and FLUX.1 schnell |
 | `AI_DAILY_IDEAS`, `AI_DAILY_LOGOS` | site-wide daily caps, default 300 and 100 |
-| `AI_TEXT_MODEL`, `AI_IMAGE_MODEL` | default `gpt-6-luna` and `gpt-image-2.5-flare` |
+| `AI_TEXT_MODEL`, `AI_IMAGE_MODEL` | OpenAI models, default `gpt-6-luna` and `gpt-image-2.5-flare` |
 
 ## Fees
 
