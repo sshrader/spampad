@@ -207,9 +207,13 @@ async function aiIdeas(req, res) {
   if (!ai.takeQuota(DATA_DIR, 'ideas')) return spent(res);
   try {
     const seen = new Set();
-    const coins = (await ai.ideas(idea)).map((c) => ({ name: text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
+    const raw = await ai.ideas(idea);
+    const coins = raw.map((c) => ({ name: text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
       .filter((c) => c.name && c.symbol && !badWords(c.name) && !badWords(c.symbol) && !badWords(c.description) && !seen.has(c.symbol) && seen.add(c.symbol)).slice(0, 3);
-    if (!coins.length) return send(res, 502, { error: 'The AI gave nothing usable. Try different wording.' });
+    if (!coins.length) {
+      console.log('ai ideas: all ' + raw.length + ' suggestions were filtered out: ' + JSON.stringify(raw).slice(0, 300));
+      return send(res, 502, { error: 'All ' + raw.length + ' suggestions were filtered out (unreadable ticker or a blocked word). Try again.' });
+    }
     send(res, 200, { coins });
   } catch (e) { if (!e.expose) throw e; send(res, e.status, { error: e.message }); }
 }
@@ -224,11 +228,13 @@ async function aiLogo(req, res) {
 }
 
 // Name and ticker rules for an open launchpad. Add more words with BLOCKED_WORDS (comma separated).
-const BLOCKED = ['nigg', 'faggot', 'hitler', 'nazi', 'rape', 'kike', 'chink'];
+const BLOCKED = ['nigg', 'faggot', 'hitler', 'nazi'];
+// These hide inside ordinary words ("grape", "for apes"), so they count only as words of their own.
+const BLOCKED_ALONE = /(^|[^a-z0-9])(rape[sd]?|raping|rapists?|kikes?|chinks?)(?![a-z0-9])/i;
 function badWords(s) {
   const flat = String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
   const extra = String(process.env.BLOCKED_WORDS || '').toLowerCase().split(',').map((w) => w.replace(/[^a-z0-9]/g, '')).filter(Boolean);
-  return BLOCKED.concat(extra).some((w) => flat.includes(w));
+  return BLOCKED_ALONE.test(String(s)) || BLOCKED.concat(extra).some((w) => flat.includes(w));
 }
 
 // Step 1: the launcher signs a free message and gets a launch session (a token for the other launch calls).

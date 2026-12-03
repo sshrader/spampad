@@ -116,6 +116,7 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
       const body = cfAsked[cfAsked.length - 1].body;
       if (body.response_format && /strict/.test(body.messages[1].content)) { res.statusCode = 400; return res.end(JSON.stringify({ success: false, errors: [{ code: 5025, message: "JSON Mode couldn't be met" }] })); }
       if (body.messages && /strict/.test(body.messages[1].content)) return res.end(JSON.stringify({ success: true, result: { response: 'Sure:\n```json\n{"coins":[{"name":"Plain","ticker":"PLN","description":"x","logo":"y"}]}\n```' } }));
+      if (body.messages && /hollow/.test(body.messages[1].content)) return res.end(JSON.stringify({ success: true, result: { response: body.response_format ? { coins: [] } : '[{"Name":"Grape Escape","Symbol":"GRPE","description":"Fruit for apes."}]' } }));
       if (exhausted) { res.statusCode = 429; return res.end(JSON.stringify({ success: false, errors: [{ message: 'daily free allocation used' }] })); }
       const result = req.url.includes('flux') ? { image: '/9j/' + 'A'.repeat(40) } : { response: { coins: [{ name: 'Leaf Two', ticker: 'LEAF2', description: 'More leaves.', logo: 'a leaf' }] } };
       res.end(JSON.stringify({ success: true, result }));
@@ -131,6 +132,8 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   process.env.CLOUDFLARE_ACCOUNT_ID = 'a'.repeat(32);
   const retried = await post('/api/ai/ideas', { idea: 'strict cabbages' });
   check('a refused JSON mode is retried in plain text', retried.status === 200 && retried.json.coins[0].symbol === 'PLN', JSON.stringify(retried.json));
+  const empty = await post('/api/ai/ideas', { idea: 'hollow cabbages' });
+  check('an empty JSON mode answer is retried', empty.status === 200 && empty.json.coins[0].symbol === 'GRPE', JSON.stringify(empty.json));
   exhausted = true;
   check('a used-up allowance is reported', (await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' })).status === 429);
   fakeCf.close();
