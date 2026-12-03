@@ -94,6 +94,7 @@ for (const [label, id] of [['default 2Jx4', '2Jx4KTDrVSdWNazuGpcA8n3ZLTRGGBDxAWh
     const mint = Keypair.generate();
     try {
       const out = await raydium.launchpad.createLaunchpad(Object.assign({ programId: program, platformId: key, mintA: mint.publicKey, decimals: 6, name: 'SpamPad', symbol: 'SPAMPAD', uri: 'https://trenchos-production.up.railway.app/m/test.json', migrateType: 'cpmm', configId, configInfo, platformAllowConfig: !!p.restrictGlobalConfig, txVersion: TxVersion.V0, slippage: new BN(100), extraSigners: [mint] }, extra));
+      if (label.startsWith('default') ) { const m0 = out.transactions[0].message; console.log('OURINIT data', Buffer.from(m0.compiledInstructions[0].data).toString('hex')); console.log('OURINIT config', configId.toBase58()); }
       const sim = await conn.simulateTransaction(out.transactions[0], { sigVerify: false, replaceRecentBlockhash: true });
       console.log('R| ' + label + ' | ' + shape + ' | ' + JSON.stringify(sim.value.err) + ' | ' + (sim.value.logs || []).filter((l) => /AnchorError/.test(l)).join(' ').slice(0, 220));
     } catch (e) { console.log('R| ' + label + ' | threw ' + e.message.slice(0, 200)); }
