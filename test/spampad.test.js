@@ -134,6 +134,9 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   check('a refused JSON mode is retried in plain text', retried.status === 200 && retried.json.coins[0].symbol === 'PLN', JSON.stringify(retried.json));
   const empty = await post('/api/ai/ideas', { idea: 'hollow cabbages' });
   check('an empty JSON mode answer is retried', empty.status === 200 && empty.json.coins[0].symbol === 'GRPE', JSON.stringify(empty.json));
+  const kept = await post('/api/ai/ideas', { keepName: true, idea: 'My Own Name', about: 'cabbages' });
+  check('a typed name is kept', kept.status === 200 && kept.json.coins.every((c) => c.name === 'My Own Name') && kept.json.coins[0].symbol === 'LEAF2', JSON.stringify(kept.json));
+  check('the model is told the name', cfAsked[cfAsked.length - 1].body.messages[1].content === 'Coin name: My Own Name\nAbout the coin: cabbages');
   exhausted = true;
   check('a used-up allowance is reported', (await post('/api/ai/logo', { name: 'Leaf Two', brief: 'a leaf' })).status === 429);
   fakeCf.close();

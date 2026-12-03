@@ -67,6 +67,7 @@
     var box=$('coinform').content.firstElementChild.cloneNode(true),c={box:box,logo:null,token:0};
     coins.push(c);$('coins').appendChild(box);
     q(c,'.logofile').addEventListener('change',function(){pickImage(c)});
+    q(c,'.aifill').addEventListener('click',function(){fillCoin(c)});
     box.addEventListener('input',function(){$('review').hidden=true;redraw()});
     q(c,'.remove').addEventListener('click',function(){if(running)return;coins.splice(coins.indexOf(c),1);box.remove();$('review').hidden=true;redraw()});
     redraw();
@@ -86,6 +87,29 @@
     q(c,'.nm').value=idea.name;q(c,'.tk').value=idea.symbol;q(c,'.ds').value=idea.description;
     if(idea.image){q(c,'.logofile').value='';loadImage(c,idea.image,function(){})}
     $('review').hidden=true;redraw();aiSay('$'+idea.symbol+' is in slot '+(coins.indexOf(c)+1)+'.'+(idea.image||c.logo?'':' It still needs a logo.'),'ok');
+  }
+  // Keeps the typed name and fills in a ticker and logo for it.
+  async function fillCoin(c){
+    var b=q(c,'.aifill'),name=q(c,'.nm').value.trim();if(b.disabled||running)return;
+    function note(t,cls){var m=q(c,'.aifillmsg');m.textContent=t||'';m.className='aifillmsg msg'+(cls?' '+cls:'')}
+    function stale(){return running||coins.indexOf(c)<0||q(c,'.nm').value.trim()!==name}
+    function end(t,cls){b.disabled=false;b.textContent='Make ticker and logo';note(t,cls)}
+    if(!name){note('Type the coin name first.','err');q(c,'.nm').focus();return}
+    b.disabled=true;b.textContent='Picking a ticker…';note('');
+    var r=await post('/api/ai/ideas',{keepName:true,idea:name,about:q(c,'.ds').value.trim()},null,60000);
+    if(stale())return end('');
+    if(!r.ok)return end(r.json.error||'Could not get a ticker.','err');
+    var taken=coins.filter(function(o){return o!==c}).map(symbolOf);
+    var pick=(r.json.coins||[]).filter(function(i){return taken.indexOf(i.symbol)<0})[0];
+    if(!pick)return end('Those tickers are used by your other coins. Try again.','err');
+    q(c,'.tk').value=pick.symbol;if(!q(c,'.ds').value.trim())q(c,'.ds').value=pick.description;
+    $('review').hidden=true;redraw();
+    b.textContent='Drawing the logo…';
+    var token=c.token,l=await post('/api/ai/logo',{name:name,brief:pick.logo||pick.description||name},null,130000);
+    if(stale()||c.token!==token)return end('');
+    if(!l.ok||!/^data:image\/(png|jpeg);base64,/.test(l.json.image||''))return end('$'+pick.symbol+' is filled in, but the logo failed: '+(l.json.error||'try again.'),'err');
+    q(c,'.logofile').value='';loadImage(c,l.json.image,function(){});$('review').hidden=true;
+    end('$'+pick.symbol+' and a logo are filled in. Press again for another.','ok');
   }
   function ideaCard(idea){
     var card=el('div','aicard'),pic=el('div','aipic','No logo yet');card.appendChild(pic);
@@ -134,7 +158,7 @@
       st=j;var main=j.cluster==='mainnet';
       $('net').textContent=main?'Solana Mainnet':'Solana Devnet';$('net').className=main?'main':'';
       $('fnet').textContent=main?'mainnet, with real SOL':'devnet, which is free test money';
-      $('air').hidden=main;$('aibox').hidden=!j.ai;
+      $('air').hidden=main;$('aibox').hidden=!j.ai;document.body.classList.toggle('hasai',!!j.ai);
       if(j.ca){$('cabar').hidden=false;$('catext').textContent=j.ca}
       redraw();drawLaunches(j.launches,j.count);
     }).catch(function(){say('Could not load the launchpad. Refresh in a minute.','err')});

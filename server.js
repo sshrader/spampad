@@ -201,14 +201,16 @@ async function aiGate(req, res, kind, perHour) {
 const spent = (res) => send(res, 429, { error: 'The AI has reached its limit for today. You can still fill in coins yourself.' });
 async function aiIdeas(req, res) {
   const b = await aiGate(req, res, 'ideas', 20); if (!b) return;
-  const idea = text(b.idea, 300);
-  if (idea.length < 3) return send(res, 400, { error: 'Describe your idea in a few words.' });
-  if (badWords(idea)) return send(res, 400, { error: 'That description is not allowed here.' });
+  // keepName: "idea" is the launcher's own coin name, which stays exactly as typed.
+  const keep = b.keepName === true ? { about: text(b.about, 300) } : null;
+  const idea = text(b.idea, keep ? 32 : 300);
+  if (idea.length < (keep ? 1 : 3)) return send(res, 400, { error: keep ? 'Type the coin name first.' : 'Describe your idea in a few words.' });
+  if (badWords(idea) || (keep && badWords(keep.about))) return send(res, 400, { error: 'That description is not allowed here.' });
   if (!ai.takeQuota(DATA_DIR, 'ideas')) return spent(res);
   try {
     const seen = new Set();
-    const raw = await ai.ideas(idea);
-    const coins = raw.map((c) => ({ name: text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
+    const raw = await ai.ideas(idea, keep);
+    const coins = raw.map((c) => ({ name: keep ? idea : text(c.name, 32), symbol: text(c.ticker, 20).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10), description: text(c.description, 500), logo: text(c.logo, 300) }))
       .filter((c) => c.name && c.symbol && !badWords(c.name) && !badWords(c.symbol) && !badWords(c.description) && !seen.has(c.symbol) && seen.add(c.symbol)).slice(0, 3);
     if (!coins.length) {
       console.log('ai ideas: all ' + raw.length + ' suggestions were filtered out: ' + JSON.stringify(raw).slice(0, 300));
