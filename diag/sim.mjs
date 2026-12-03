@@ -83,15 +83,20 @@ async function variants(net, c, r, who, prog, plat, cfgId, cfgInfo, platInfo) {
     await wait(700);
   }
 }
-await variants('devnet', conn, raydium, user, program, platformKey, configId, configInfo, platform);
-
-// The same launch on mainnet, also only simulated.
-try {
-  const main = new Connection('https://api.mainnet-beta.solana.com', 'confirmed');
-  const prog = new PublicKey('LanMV9sAd7wArD4vJFi2qDdfnVhFxYSUg6eADduJ3uj'), plat = new PublicKey('4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4');
-  const who = await payer(main);
-  const cfgId = getPdaLaunchpadConfigId(prog, NATIVE_MINT, 0, 0).publicKey;
-  const [a, b] = await Promise.all([main.getAccountInfo(cfgId), main.getAccountInfo(plat)]);
-  const r = await Raydium.load({ connection: main, owner: who, cluster: 'mainnet', disableFeatureCheck: true, disableLoadToken: true, blockhashCommitment: 'confirmed' });
-  await variants('mainnet', main, r, who, prog, plat, cfgId, LaunchpadConfig.decode(a.data), PlatformConfig.decode(b.data));
-} catch (e) { console.log('mainnet threw ' + e.message.slice(0, 300)); }
+// Is it the platform? Run the same launch on platforms whose buys succeeded on devnet today, and compare their settings.
+import('@raydium-io/raydium-sdk-v2').then(() => {});
+const dump = (c) => Object.entries(c).filter(([k, v]) => !['name', 'web', 'img', 'padding'].includes(k) && (typeof v !== 'object' || BN.isBN(v) || v instanceof PublicKey || Array.isArray(v))).map(([k, v]) => k + '=' + (Array.isArray(v) ? '[' + v.length + ']' : String(v))).join(' ');
+for (const [label, id] of [['default 2Jx4', '2Jx4KTDrVSdWNazuGpcA8n3ZLTRGGBDxAWhuKe2Xcj2a'], ['Fa4w (create+buy ok)', 'Fa4wFR6927wHqV8jut9XvZgbhW8EmHTT6LyEpcctRsr5'], ['JDRL (buy ok)', 'JDRLKVtvYjq3432REo6XNkiuq954nTj5Dn69cxUEUkBK']]) {
+  const key = new PublicKey(id), info = await conn.getAccountInfo(key), p = PlatformConfig.decode(info.data);
+  console.log('P| ' + label + ' bytes=' + info.data.length + ' ' + dump(p));
+  for (const [shape, extra] of [['create+buy', { buyAmount: new BN(100000000), createOnly: false }], ['platformAllow', { buyAmount: new BN(100000000), createOnly: false, platformAllowConfig: true }]]) {
+    if (shape === 'platformAllow' && !p.restrictGlobalConfig) continue;
+    const mint = Keypair.generate();
+    try {
+      const out = await raydium.launchpad.createLaunchpad(Object.assign({ programId: program, platformId: key, mintA: mint.publicKey, decimals: 6, name: 'SpamPad', symbol: 'SPAMPAD', uri: 'https://trenchos-production.up.railway.app/m/test.json', migrateType: 'cpmm', configId, configInfo, platformAllowConfig: !!p.restrictGlobalConfig, txVersion: TxVersion.V0, slippage: new BN(100), extraSigners: [mint] }, extra));
+      const sim = await conn.simulateTransaction(out.transactions[0], { sigVerify: false, replaceRecentBlockhash: true });
+      console.log('R| ' + label + ' | ' + shape + ' | ' + JSON.stringify(sim.value.err) + ' | ' + (sim.value.logs || []).filter((l) => /AnchorError/.test(l)).join(' ').slice(0, 220));
+    } catch (e) { console.log('R| ' + label + ' | threw ' + e.message.slice(0, 200)); }
+    await wait(800);
+  }
+}
