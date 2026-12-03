@@ -6,7 +6,7 @@ import { NATIVE_MINT, TOKEN_PROGRAM_ID } from '@solana/spl-token';
 import { PUMP_SDK, OnlinePumpSdk, getBuyTokenAmountFromSolAmount, feeSharingConfigPda, creatorVaultPda } from '@pump-fun/pump-sdk';
 import BN from 'bn.js';
 import { inspectPump } from './guard-pump.js';
-import { explorerTx, message, open, phase, sendAndPoll, signAndSend, wait } from './common.js';
+import { signInTime, explorerTx, message, open, phase, sendAndPoll, signAndSend, wait } from './common.js';
 
 const MAX_TX_BYTES = 1232;
 const COST_PER_COIN = 0.04; // rough rent and network fees for one launch with its fee split, in SOL
@@ -202,10 +202,13 @@ export async function launchPumpBatch({ cluster, wallet, user, platform, coins }
 
   let latest;
   await phase(step, 'Approve in your wallet', async (done) => {
-    latest = await conn.getLatestBlockhash('confirmed');
     const all = built.flatMap((b) => b.txs);
-    for (const t of all) t.message.recentBlockhash = latest.blockhash;
-    const signed = await wallet.signAllTransactions(all);
+    const approved = await signInTime(conn, (blockhash) => {
+      for (const t of all) { t.message.recentBlockhash = blockhash; t.signatures = t.signatures.map(() => new Uint8Array(64)); }
+      return wallet.signAllTransactions(all);
+    }, (text) => done('run', text));
+    latest = approved.latest;
+    const signed = approved.signed;
     // The wallet signs first, then each new coin signs its own launch.
     let n = 0;
     for (const b of built) {

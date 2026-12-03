@@ -9,7 +9,7 @@ import {
 import BN from 'bn.js';
 import { checkLaunchTx, MAX_BATCH } from './guard.js';
 import { vaultPair, swapKeys, withUpgradedVaults } from './vaults.js';
-import { PUBLIC_DEVNET, explorerTx, message, open, phase, sendAndPoll, signAndSend } from './common.js';
+import { PUBLIC_DEVNET, signInTime, explorerTx, message, open, phase, sendAndPoll, signAndSend } from './common.js';
 import { launchPumpBatch } from './pump.js';
 export { addPumpSplit, pumpCoinFees, payOutPumpFees, pumpCreatorFees, claimPumpCreatorFees } from './pump.js';
 
@@ -95,10 +95,13 @@ export async function launchBatch(opts, step) {
   let latest;
   await phase(step, 'Approve in your wallet', async (done) => {
     if (typeof wallet.signAllTransactions !== 'function') throw new Error('This wallet cannot approve several transactions at once.');
-    latest = await conn.getLatestBlockhash('confirmed');
     const all = built.flatMap((b) => b.txs);
-    for (const t of all) { t.message.recentBlockhash = latest.blockhash; t.signatures = t.signatures.map(() => new Uint8Array(64)); }
-    const signed = await wallet.signAllTransactions(all);
+    const approved = await signInTime(conn, (blockhash) => {
+      for (const t of all) { t.message.recentBlockhash = blockhash; t.signatures = t.signatures.map(() => new Uint8Array(64)); }
+      return wallet.signAllTransactions(all);
+    }, (text) => done('run', text));
+    latest = approved.latest;
+    const signed = approved.signed;
     // The wallet signs first, then each new coin signs its own transaction.
     let n = 0;
     for (const b of built) {

@@ -82,6 +82,21 @@ export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
   throw Object.assign(new Error('Still waiting after about 90 seconds. Check the signature on Solana Explorer before launching this coin again.'), { signature: sig });
 }
 
+// A transaction is only good for 150 blocks, about 30 seconds. This takes a fresh blockhash just before the wallet is
+// asked, and if the approval came too late it asks again. Nothing has been sent at that point, so asking again is safe.
+const SPARE_BLOCKS = 15; // left over for sending
+export async function signInTime(conn, sign, note) {
+  for (let n = 1; ; n++) {
+    const latest = await conn.getLatestBlockhash('confirmed'), asked = Date.now();
+    const signed = await sign(latest.blockhash);
+    const seconds = Math.round((Date.now() - asked) / 1000);
+    let height = 0; try { height = await conn.getBlockHeight('confirmed'); } catch (e) { /* send and see */ }
+    if (height <= latest.lastValidBlockHeight - SPARE_BLOCKS) return { signed, latest, seconds };
+    if (n >= 3) throw new Error('Approval took ' + seconds + ' s, longer than the network allows (about 30 s), so nothing was sent. Try again and approve as soon as the button is ready.');
+    note('That approval took ' + seconds + ' s, which is too late, so nothing was sent. Approve the new request in your wallet');
+  }
+}
+
 // Dry run, sign, send one legacy transaction.
 export async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
   let latest = await conn.getLatestBlockhash('confirmed');
@@ -91,14 +106,13 @@ export async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
     if (sim.value.err) throw new Error('The network rejected it: ' + JSON.stringify(sim.value.err) + '. ' + (sim.value.logs || []).slice(-4).join(' | '));
     done('ok', 'Passed');
   });
-  // A transaction is only good for about a minute, so that minute starts just before the wallet is asked.
-  latest = await conn.getLatestBlockhash('confirmed');
-  tx.recentBlockhash = latest.blockhash;
-  let seconds = 0;
-  const signed = await phase(step, 'Approve ' + what + ' (within a minute)', async (done) => {
-    const asked = Date.now(), s = await wallet.signTransaction(tx);
-    seconds = Math.round((Date.now() - asked) / 1000); done('ok', 'Signed after ' + seconds + ' s'); return s;
+  let approved, seconds;
+  await phase(step, 'Approve ' + what, async (done) => {
+    approved = await signInTime(conn, (blockhash) => { tx.recentBlockhash = blockhash; tx.signatures = []; return wallet.signTransaction(tx); }, (text) => done('run', text));
+    seconds = approved.seconds; done('ok', 'Signed after ' + seconds + ' s');
   });
+  const signed = approved.signed;
+  latest = approved.latest;
   return await phase(step, 'Send ' + what, async (done) => {
     let sig;
     try { sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight); }
