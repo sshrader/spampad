@@ -320,13 +320,15 @@
   $('feechk').addEventListener('click',function(){checkFees(false)});
 
   /* ---------- the launch ---------- */
+  // Trading sites a coin can be opened on after launch. The mint address goes on the end.
+  var SITES={gmgn:{name:'GMGN',url:'https://gmgn.ai/sol/token/'},padre:{name:'Padre',url:'https://trade.padre.gg/trade/solana/'}};
   // A tab opened ahead of time says what it is waiting for.
-  function waitingTab(symbol){
+  function waitingTab(symbol,site){
     var w=null;try{w=window.open('about:blank','_blank')}catch(e){}
-    if(w){try{w.document.title='Waiting for $'+symbol;w.document.body.style.cssText='font:16px sans-serif;padding:24px';w.document.body.textContent='Waiting for $'+symbol+' to launch. Approve it in your wallet; this tab then opens GMGN.'}catch(e2){}}
+    if(w){try{w.document.title='Waiting for $'+symbol;w.document.body.style.cssText='font:16px sans-serif;padding:24px';w.document.body.textContent='Waiting for $'+symbol+' to launch. Approve it in your wallet; this tab then opens '+SITES[site].name+'.'}catch(e2){}}
     return w;
   }
-  function resultBox(r,token,tab,gmgn,step,where){
+  function resultBox(r,token,tab,site,step,where){
     var box=el('div','result on');
     if(!r.ok&&!r.unknown){box.classList.add('bad');box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
     var M=r.mint;
@@ -355,11 +357,11 @@
         try{r.splitSignature=await window.SpamPadLaunch.addPumpSplit({cluster:st.cluster,wallet:phantom(),user:pubkey,platform:st.pump,mint:M},step);fix.remove();list()}catch(e){console.error(e);fix.disabled=false}
       };
     }else if(r.signature)box.listing=list();
-    if(gmgn){
-      var gu='https://gmgn.ai/sol/token/'+M,opened=false;
+    if(site){
+      var to=SITES[site],gu=to.url+M,opened=false;
       try{if(tab&&!tab.closed){try{tab.opener=null}catch(e7){}tab.location.href=gu;opened=true}}catch(e5){}
-      var ga=el('a','btn',opened?'GMGN opened in a new tab. Open it again':'Open on GMGN');ga.href=gu;ga.target='_blank';ga.rel='noopener';actions.appendChild(ga);
-      if(!opened)box.appendChild(el('div','note','Your browser did not open GMGN by itself (pop-ups are often blocked). Press the button, and allow pop-ups for this site.'));
+      var ga=el('a','btn',opened?to.name+' opened in a new tab. Open it again':'Open on '+to.name);ga.href=gu;ga.target='_blank';ga.rel='noopener';actions.appendChild(ga);
+      if(!opened)box.appendChild(el('div','note','Your browser did not open '+to.name+' by itself (pop-ups are often blocked). Press the button, and allow pop-ups for this site.'));
     }
     return box;
   }
@@ -370,11 +372,11 @@
     say('');$('results').textContent='';
     var step=stepper($('log'),[]);
     if(!window.SpamPadLaunch){say(NOCODE,'err');return}
-    // Coins set to open on GMGN (and every coin of the founder wallet on mainnet) get a tab now, while the click still counts.
-    // Each tab is pointed at GMGN once its coin exists.
+    // Coins set to open on a trading site (and every coin of the founder wallet on mainnet, on GMGN unless set otherwise) get a tab now, while the click still counts.
+    // Each tab is pointed at its site once the coin exists.
     var founderMain=!!(st.founder&&pubkey&&short(pubkey)===st.founder.short)&&st.cluster==='mainnet';
-    var gmgn=coins.map(function(c){return founderMain||q(c,'.og').value==='gmgn'});
-    var tabs=coins.map(function(c,i){return gmgn[i]?waitingTab(symbolOf(c)):null});
+    var sites=coins.map(function(c){var v=q(c,'.og').value;return SITES[v]?v:founderMain?'gmgn':''});
+    var tabs=coins.map(function(c,i){return sites[i]?waitingTab(symbolOf(c),sites[i]):null});
     var where=venue;running=true;$('go').disabled=$('rev').disabled=true;redraw();
     var token=null,sent=false;
     try{
@@ -399,7 +401,7 @@
       }
       var results=await window.SpamPadLaunch.launchBatch({venue:where,platform:st.pump,cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
       sent=results.some(function(r){return r.ok||r.unknown});
-      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],gmgn[i]||founderMain,step,where));tabs[i]=null});
+      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],sites[i]||(founderMain?'gmgn':''),step,where));tabs[i]=null});
       $('review').hidden=true;
     }catch(e){console.error(e);say((e&&e.message)||'The launch stopped. See the log.','err')}
     finally{
