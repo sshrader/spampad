@@ -17,9 +17,8 @@ const step = (t) => (s, d) => console.log('S|', t, '|', s, '|', (d || '').slice(
 const stop = async () => { throw new Error('STOP before signing'); };
 const wallet = { signAllTransactions: stop, signTransaction: stop };
 const base = { cluster: 'devnet', programId: 'DRay6fNdQ5J82H7xV6uq2aV3mNrUZ1J4PgSKsWgptcm6', platformId: '2Jx4KTDrVSdWNazuGpcA8n3ZLTRGGBDxAWhuKe2Xcj2a' };
-const user = (await funded()).toBase58();
-const coin = (n, buySol) => ({ id: String(n), name: 'SpamPad ' + n, symbol: 'SPAMPAD' + n, uri: 'https://trenchos-production.up.railway.app/m/test.json', buySol });
-await launchBatch({ ...base, wallet, user, coins: [coin(1, 0.1), coin(2, 0), coin(3, 0.5)] }, step).catch((e) => console.log('E| launch ended:', e.message.slice(0, 300)));
 const J = 'JDRLKVtvYjq3432REo6XNkiuq954nTj5Dn69cxUEUkBK';
+await wait(15000);
 console.log('S| platform fees waiting', await platformFees('devnet', base.programId, J));
+await wait(20000);
 await claimPlatformFees({ ...base, platformId: J, wallet, user: 'BdUs22VXss7Ag6zcEcJn7eA9AYZboJJTr2AhT3p1pU1u' }, step).catch((e) => console.log('E| claim ended:', e.message.slice(0, 300)));
