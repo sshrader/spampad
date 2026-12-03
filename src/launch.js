@@ -4,10 +4,11 @@ import { ComputeBudgetProgram, Connection, Keypair, PublicKey, LAMPORTS_PER_SOL 
 import { NATIVE_MINT, TOKEN_PROGRAM_ID, createCloseAccountInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import {
   Raydium, TxVersion, DEV_API_URLS, LaunchpadConfig, PlatformConfig,
-  getPdaLaunchpadConfigId, getPdaPlatformId, getPdaPlatformVault, getPdaCreatorVault
+  getPdaLaunchpadConfigId, getPdaPlatformId
 } from '@raydium-io/raydium-sdk-v2';
 import BN from 'bn.js';
 import { checkLaunchTx, MAX_BATCH } from './guard.js';
+import { vaultPair, swapKeys, withUpgradedVaults } from './vaults.js';
 
 // Mainnet goes through this site's own /api/rpc/mainnet, so the private RPC address stays on the server.
 const CLUSTERS = {
@@ -126,8 +127,21 @@ export async function launchBatch({ cluster, wallet, user, programId, platformId
   }
 
   await phase(step, 'Dry run', async (done) => {
+    const simulate = (tx) => conn.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: true });
+    const pairs = [vaultPair.platform(program, platformKey, NATIVE_MINT), vaultPair.creator(program, userKey, NATIVE_MINT)];
     for (const b of built) {
-      const sim = await conn.simulateTransaction(b.txs[0], { sigVerify: false, replaceRecentBlockhash: true });
+      let sim = await simulate(b.txs[0]);
+      // InvalidInput (6002) on the first buy: this program version wants the newer fee vault addresses.
+      if (sim.value.err && /"Custom":6002/.test(JSON.stringify(sim.value.err)) && (sim.value.logs || []).some((l) => /buy_exact_in/.test(l))) {
+        const txs = [];
+        for (let i = 0; i < b.txs.length; i++) {
+          const tx = await withUpgradedVaults(conn, b.txs[i], program, pairs);
+          await checkLaunchTx(conn, tx, { user: userKey, mint: b.mint.publicKey, program, platform: platformKey, lamports: b.lamports, first: i === 0 });
+          txs.push(tx);
+        }
+        b.txs = txs;
+        sim = await simulate(b.txs[0]);
+      }
       if (sim.value.err) throw new Error('$' + b.coin.symbol + ' was rejected: ' + JSON.stringify(sim.value.err) + '. ' + (sim.value.logs || []).slice(-4).join(' | '));
     }
     done('ok', 'The network accepts every launch');
@@ -179,13 +193,18 @@ const vaultBalance = async (conn, vault) => {
   return info ? Number((await conn.getTokenAccountBalance(vault)).value.uiAmountString) : 0;
 };
 
+// The upgraded program's vault is used once it exists; otherwise the address the SDK knows.
+async function liveVault(conn, pair) { return (await conn.getAccountInfo(pair.upgraded)) ? { key: pair.upgraded, upgraded: true } : { key: pair.sdk, upgraded: false }; }
+
 export async function creatorFees(cluster, programId, address) {
   const { conn } = await open(cluster);
-  return vaultBalance(conn, getPdaCreatorVault(new PublicKey(programId), new PublicKey(address), NATIVE_MINT).publicKey);
+  const v = await liveVault(conn, vaultPair.creator(new PublicKey(programId), new PublicKey(address), NATIVE_MINT));
+  return vaultBalance(conn, v.key);
 }
 export async function platformFees(cluster, programId, platformId) {
   const { conn } = await open(cluster);
-  return vaultBalance(conn, getPdaPlatformVault(new PublicKey(programId), new PublicKey(platformId), NATIVE_MINT).publicKey);
+  const v = await liveVault(conn, vaultPair.platform(new PublicKey(programId), new PublicKey(platformId), NATIVE_MINT));
+  return vaultBalance(conn, v.key);
 }
 
 // Dry run, sign, send one legacy transaction.
@@ -212,7 +231,9 @@ export async function claimCreatorFees({ cluster, programId, wallet, user }, ste
   const { cfg, conn } = await open(cluster);
   const userKey = new PublicKey(user);
   const raydium = await loadRaydium(cfg, conn, userKey);
-  const { transaction } = await raydium.launchpad.claimCreatorFee({ programId: new PublicKey(programId), mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
+  const program = new PublicKey(programId), pair = vaultPair.creator(program, userKey, NATIVE_MINT);
+  const { transaction } = await raydium.launchpad.claimCreatorFee({ programId: program, mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
+  if ((await liveVault(conn, pair)).upgraded) swapKeys(transaction.instructions, program, [pair]);
   transaction.add(unwrap(userKey));
   if (cfg.priority) transaction.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: cfg.priority }));
   return signAndSend(step, conn, cfg, wallet, userKey, transaction, 'claim');
@@ -222,7 +243,9 @@ export async function claimPlatformFees({ cluster, programId, platformId, wallet
   const { cfg, conn } = await open(cluster);
   const userKey = new PublicKey(user);
   const raydium = await loadRaydium(cfg, conn, userKey);
-  const { transaction } = await raydium.launchpad.claimVaultPlatformFee({ programId: new PublicKey(programId), platformId: new PublicKey(platformId), mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
+  const program = new PublicKey(programId), pair = vaultPair.platform(program, new PublicKey(platformId), NATIVE_MINT);
+  const { transaction } = await raydium.launchpad.claimVaultPlatformFee({ programId: program, platformId: new PublicKey(platformId), mintB: NATIVE_MINT, txVersion: TxVersion.LEGACY });
+  if ((await liveVault(conn, pair)).upgraded) swapKeys(transaction.instructions, program, [pair]);
   transaction.add(unwrap(userKey));
   return signAndSend(step, conn, cfg, wallet, userKey, transaction, 'platform fee claim');
 }
