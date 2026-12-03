@@ -34,6 +34,11 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
 
   const st = await state();
   check('starts on devnet with a batch of 3', st.cluster === 'devnet' && st.maxBatch === 3);
+  check('the page is told to use the private devnet RPC, but not its address', st.devnetProxy === true && !JSON.stringify(st).includes(String(rpc.address().port)));
+  const via = await post('/api/rpc/devnet', { jsonrpc: '2.0', id: 7, method: 'getBalance', params: ['x'] });
+  check('devnet calls are forwarded', via.status === 200 && 'result' in via.json, JSON.stringify(via.json));
+  check('a method that is not listed is refused', (await post('/api/rpc/devnet', { method: 'getProgramAccounts' })).status === 400);
+  check('the mainnet proxy is closed on devnet', (await post('/api/rpc/mainnet', { method: 'getBalance' })).status === 404);
   check('uses the devnet LaunchLab program', st.program === chain.PROGRAMS.devnet);
 
   const me = wallet();

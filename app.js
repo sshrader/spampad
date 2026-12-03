@@ -211,7 +211,7 @@
   $('filters').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;filter=b.dataset.f;[].slice.call(this.children).forEach(function(x){x.className='f'+(x===b?' on':'')});drawGrid()});
   function refresh(){
     return fetch('/api/state').then(function(r){return r.json()}).then(function(j){
-      st=j;var main=j.cluster==='mainnet';
+      st=j;window.SPAMPAD_DEVNET_PROXY=!!j.devnetProxy;var main=j.cluster==='mainnet';
       $('net').textContent=main?'Solana Mainnet':'Solana Devnet';$('net').className=main?'main':'';
       $('fnet').textContent=main?'mainnet, with real SOL':'devnet, which is free test money';
       $('air').hidden=main;$('aibox').hidden=!j.ai;document.body.classList.toggle('hasai',!!j.ai);

@@ -1,6 +1,6 @@
 // Browser side of SpamPad: builds 1 to 3 launches (Raydium LaunchLab here, pump.fun in pump.js), checks them, has the wallet approve them together, sends them.
 // Bundled to dist/launch.js by build.mjs and exposed as window.SpamPadLaunch.
-import { ComputeBudgetProgram, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { ComputeBudgetProgram, Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { NATIVE_MINT, TOKEN_PROGRAM_ID, createCloseAccountInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import {
   Raydium, TxVersion, DEV_API_URLS, LaunchpadConfig, PlatformConfig,
@@ -9,7 +9,7 @@ import {
 import BN from 'bn.js';
 import { checkLaunchTx, MAX_BATCH } from './guard.js';
 import { vaultPair, swapKeys, withUpgradedVaults } from './vaults.js';
-import { explorerTx, message, open, phase, sendAndPoll, signAndSend } from './common.js';
+import { PUBLIC_DEVNET, explorerTx, message, open, phase, sendAndPoll, signAndSend } from './common.js';
 import { launchPumpBatch } from './pump.js';
 export { addPumpSplit, pumpCoinFees, payOutPumpFees, pumpCreatorFees, claimPumpCreatorFees } from './pump.js';
 
@@ -24,7 +24,7 @@ function loadRaydium(cfg, conn, owner) {
 const priority = (cfg, units) => (cfg.priority ? { units, microLamports: cfg.priority } : undefined);
 
 export async function airdrop(address, sol) {
-  const { conn } = await open('devnet');
+  const conn = new Connection(PUBLIC_DEVNET, 'confirmed'); // the faucet lives on the public server
   const latest = await conn.getLatestBlockhash('confirmed');
   const sig = await conn.requestAirdrop(new PublicKey(address), (sol || 1) * LAMPORTS_PER_SOL);
   await conn.confirmTransaction({ signature: sig, ...latest }, 'confirmed');

@@ -17,7 +17,7 @@ Status: first build. **Not yet run against a live network.** Test on devnet befo
 |---|---|
 | `CLUSTER` | `mainnet`, anything else is devnet |
 | `RPC_URL` | private mainnet RPC, kept on the server |
-| `DEVNET_RPC_URL` | optional devnet RPC for the server |
+| `DEVNET_RPC_URL` | private devnet RPC, kept on the server and used for launches too; the public one limits sending and can refuse launches |
 | `PUBLIC_URL` | the site's https address, used in coin metadata |
 | `DATA_DIR` | where launches, images and metadata are kept (`/data` if present) |
 | `PLATFORM_ID` | SpamPad's own LaunchLab platform account (create it on `/admin`) |

@@ -102,6 +102,8 @@
     }).catch(function(){say('Could not reach the server.','err')});
   }
   var splitCoins=[],cluster='devnet';
+  // Which RPC the launch code should use is the server's choice.
+  fetch('/api/state').then(function(r){return r.json()}).then(function(j){window.SPAMPAD_DEVNET_PROXY=!!j.devnetProxy}).catch(function(){});
   function ulog(t){var d=document.createElement('div');d.textContent=t+'…';$('ulog').appendChild(d);return function(s,x){d.className=s;d.textContent=t+(x?': '+x:'')}}
   async function checkPump(){
     var box=$('pumplist');box.textContent='';
@@ -134,7 +136,7 @@
     if(!window.SpamPadLaunch){plog('Launch code')('err','missing. Run npm run build.');return}
     if(!p){plog('Wallet')('err','Phantom was not found');return}
     $('mkplat').disabled=$('claimplat').disabled=true;
-    try{var r=await p.connect();st=await fetch('/api/state').then(function(x){return x.json()});await fn(p,r.publicKey.toString())}catch(e){console.error(e);plog('Stopped')('err',(e&&e.message)||String(e))}
+    try{var r=await p.connect();st=await fetch('/api/state').then(function(x){return x.json()});window.SPAMPAD_DEVNET_PROXY=!!st.devnetProxy;await fn(p,r.publicKey.toString())}catch(e){console.error(e);plog('Stopped')('err',(e&&e.message)||String(e))}
     $('mkplat').disabled=$('claimplat').disabled=false;
   }
   $('mkplat').addEventListener('click',function(){withWallet(async function(p,user){

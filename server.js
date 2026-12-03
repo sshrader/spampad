@@ -48,8 +48,9 @@ const cfg = () => ({
 });
 // Each network reads from its own endpoint. RPC_URL is for mainnet only, so a mainnet key is never used to read devnet.
 // Set DEVNET_RPC_URL to use a private devnet endpoint; otherwise the public one is used.
+const devnetRpc = () => { const u = (process.env.DEVNET_RPC_URL || '').trim(); return /^https?:\/\//.test(u) ? u : ''; };
 const rpcUrl = (c) => {
-  if (c.cluster === 'devnet') return /^https?:\/\//.test(process.env.DEVNET_RPC_URL || '') ? process.env.DEVNET_RPC_URL.trim() : 'https://api.devnet.solana.com';
+  if (c.cluster === 'devnet') return devnetRpc() || 'https://api.devnet.solana.com';
   return /^https?:\/\//.test(c.rpc) ? c.rpc : 'https://api.mainnet-beta.solana.com';
 };
 
@@ -194,7 +195,7 @@ function stateApi(res, wallet) {
   const list = Object.keys(d.launched).map((k) => d.launched[k]).sort((x, y) => y.at - x.at);
   send(res, 200, {
     cluster: c.cluster, maxBuy: c.maxBuy, maxBatch: MAX_BATCH, ai: ai.enabled(), count: list.length, ca: c.tokenCa || null,
-    program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId, pump: c.pump,
+    program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId, pump: c.pump, devnetProxy: c.cluster === 'devnet' && !!devnetRpc(),
     launches: list.slice(0, 50).map((r) => ({ venue: venueOf(r), name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: r.img || '' })),
     mine: B58_RE.test(wallet || '') ? list.filter((r) => r.wallet === wallet).map((r) => ({ mint: r.mint, symbol: r.symbol, name: r.name, venue: venueOf(r), shareBps: r.shareBps || 0 })) : [],
     founder: c.founderWallet ? { short: shortAddr(c.founderWallet) } : null,
@@ -564,21 +565,22 @@ function baseUrl(req) {
   const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() || 'http';
   return proto + '://' + req.headers.host;
 }
-// Forwards one JSON-RPC call to the private mainnet RPC, so its address never reaches the browser.
-async function rpcProxy(req, res) {
+// Forwards one JSON-RPC call to the private RPC of the network in use, so its address never reaches the browser.
+async function rpcProxy(req, res, cluster) {
   const c = cfg();
-  if (c.cluster !== 'mainnet' || !/^https?:\/\//.test(c.rpc)) return send(res, 404, { error: 'Mainnet RPC is not set up here.' });
-  if (limited('rpc:' + clientIp(req), 3000)) return send(res, 429, { error: 'Too many requests. Try again later.' });
+  const target = c.cluster !== cluster ? '' : cluster === 'devnet' ? devnetRpc() : /^https?:\/\//.test(c.rpc) ? c.rpc : '';
+  if (!target) return send(res, 404, { error: 'No private RPC is set up here for ' + cluster + '.' });
+  if (limited('rpc:' + clientIp(req), 6000)) return send(res, 429, { error: 'Too many requests. Try again later.' });
   let body;
   try { body = JSON.parse(await readBody(req, 200 * 1024)); }
   catch (e) { return send(res, e.status || 400, { error: e.status ? e.message : 'Body must be JSON.' }); }
   if (!body || Array.isArray(body) || typeof body !== 'object' || !RPC_METHODS.has(body.method)) return send(res, 400, { error: 'That call is not allowed.' });
   try {
-    const r = await fetch(c.rpc, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: body.id == null ? 1 : body.id, method: body.method, params: Array.isArray(body.params) ? body.params : [] }), signal: AbortSignal.timeout(20000) });
+    const r = await fetch(target, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: body.id == null ? 1 : body.id, method: body.method, params: Array.isArray(body.params) ? body.params : [] }), signal: AbortSignal.timeout(20000) });
     const out = await r.text();
     res.writeHead(r.status === 429 ? 429 : 200, { 'Content-Type': 'application/json; charset=utf-8', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store' });
     res.end(out);
-  } catch (e) { send(res, 502, { error: 'The mainnet RPC did not answer.' }); }
+  } catch (e) { send(res, 502, { error: 'The RPC did not answer.' }); }
 }
 
 function serveStatic(res, file, type, extra) {
@@ -603,7 +605,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && p === '/api/admin/release') return await adminRelease(req, res);
     if (req.method === 'POST' && p === '/api/admin/state') return await adminState(req, res);
     if (req.method === 'POST' && p === '/api/admin/attach') return await adminAttach(req, res);
-    if (req.method === 'POST' && p === '/api/rpc/mainnet') return await rpcProxy(req, res);
+    { const m = /^\/api\/rpc\/(mainnet|devnet)$/.exec(p); if (m && req.method === 'POST') return await rpcProxy(req, res, m[1]); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Method not allowed');
     if (p === '/api/state') return stateApi(res, uu.searchParams.get('wallet'));
     if (p === '/api/prices') return await pricesApi(res);

@@ -1,10 +1,12 @@
 // Network access, step logging and transaction sending shared by both launchpads.
 import { Connection } from '@solana/web3.js';
 
-// Mainnet goes through this site's own /api/rpc/mainnet, so the private RPC address stays on the server.
+// A private RPC is reached through this site's own /api/rpc/..., so its address stays on the server. Mainnet always goes that way;
+// devnet does when the page says the server has a devnet RPC (SPAMPAD_DEVNET_PROXY), and otherwise uses the public one.
+export const PUBLIC_DEVNET = 'https://api.devnet.solana.com';
 const CLUSTERS = {
   // SPAMPAD_TEST_RPC is only set by the local-validator test.
-  devnet: { label: 'Devnet', rpc: () => globalThis.SPAMPAD_TEST_RPC || 'https://api.devnet.solana.com', explorer: 'devnet' },
+  devnet: { label: 'Devnet', rpc: () => globalThis.SPAMPAD_TEST_RPC || (globalThis.SPAMPAD_DEVNET_PROXY ? window.location.origin + '/api/rpc/devnet' : PUBLIC_DEVNET), explorer: 'devnet' },
   mainnet: { label: 'Mainnet', rpc: () => window.location.origin + '/api/rpc/mainnet', explorer: null, mainnet: true, priority: 300000 }
 };
 const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
@@ -37,12 +39,29 @@ export async function open(cluster) {
   if (!!cfg.mainnet !== (genesis === MAINNET_GENESIS)) throw new Error('The RPC is not answering as ' + cfg.label + '. Refusing to continue.');
   return { cfg, conn };
 }
+const isRateLimit = (e) => /\b429\b|too many requests/i.test(String((e && e.message) || e));
+// RPC servers limit how fast transactions may be sent (the free public devnet one strictly), so sends take turns.
+export const SEND_GAP = 1200;
+let turn = Promise.resolve();
+function spacedSend(conn, raw, opts) {
+  const mine = turn;
+  turn = mine.then(() => wait(SEND_GAP));
+  return mine.then(() => conn.sendRawTransaction(raw, opts));
+}
+
 // Waits for a transaction by polling, re-sending the same signed bytes now and then (it can only land once).
 export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
-  let sig = null;
-  for (let i = 0; i < 6 && !sig; i++) {
-    try { sig = await conn.sendRawTransaction(raw, { skipPreflight: i >= 4, preflightCommitment: 'processed' }); }
-    catch (e) { if (i === 5 || !/blockhash not found/i.test(String((e && e.message) || e))) throw e; await wait(1200); }
+  let sig = null, stale = 0, refused = 0;
+  while (!sig) {
+    try { sig = await spacedSend(conn, raw, { skipPreflight: stale >= 4, preflightCommitment: 'processed' }); }
+    catch (e) {
+      if (isRateLimit(e)) {
+        // A refused send never reached the network, so trying the same signed bytes again is safe.
+        if (++refused > 4) throw new Error('The RPC server refused to send it (too many requests), so nothing was sent. Wait a minute and try again.');
+        await wait(2000 * refused);
+      } else if (/blockhash not found/i.test(String((e && e.message) || e)) && ++stale < 6) await wait(1200);
+      else throw e;
+    }
   }
   for (let i = 0; i < 80; i++) {
     let st = null;
@@ -50,7 +69,7 @@ export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
     if (st && st.err) throw Object.assign(new Error('Transaction failed: ' + JSON.stringify(st.err)), { signature: sig, failed: true });
     if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) return sig;
     if (i > 0 && i % 4 === 0) {
-      try { await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }); } catch (e) { /* the first send may have landed */ }
+      try { await spacedSend(conn, raw, { skipPreflight: true, maxRetries: 0 }); } catch (e) { /* the first send may have landed */ }
       let height = 0; try { height = await conn.getBlockHeight('confirmed'); } catch (e) { /* ask again */ }
       if (height > lastValidBlockHeight) {
         const last = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
