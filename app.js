@@ -22,7 +22,20 @@
   function q(c,s){return c.box.querySelector(s)}
   function symbolOf(c){return q(c,'.tk').value.trim().toUpperCase().replace(/^\$/,'')}
   function buyOf(c){var v=q(c,'.buy').value.trim().replace(',','.')||'0';return /^\./.test(v)?'0'+v:v}
+  // Three slots at the top show the batch as it fills. An empty slot adds a coin.
+  function drawRail(){
+    var r=$('rail');r.textContent='';
+    for(var i=0;i<maxBatch();i++){(function(c,i){
+      var b=el('button','slot'+(c?' full':''));b.type='button';b.disabled=!c&&(running||i>coins.length);
+      var pic=el('span','pic2',c&&c.logo?'':c?String(i+1):'+');if(c&&c.logo)pic.style.backgroundImage='url('+c.logo+')';b.appendChild(pic);
+      var t=el('span','txt');t.appendChild(el('b',null,c?(symbolOf(c)?'$'+symbolOf(c):'Coin '+(i+1)):'Add coin '+(i+1)));
+      t.appendChild(el('small',null,c?'First buy '+buyOf(c)+' SOL':'Empty slot'));b.appendChild(t);
+      b.addEventListener('click',function(){if(c){c.box.scrollIntoView({behavior:'smooth',block:'start'});q(c,'.nm').focus({preventScroll:true})}else if(!running){$('review').hidden=true;addCoin()}});
+      r.appendChild(b);
+    })(coins[i],i)}
+  }
   function redraw(){
+    drawRail();
     coins.forEach(function(c,i){q(c,'.title').textContent='Coin '+(i+1)+(symbolOf(c)?': $'+symbolOf(c):'');q(c,'.remove').hidden=coins.length<2;q(c,'.buyhint').textContent='0 to '+((st&&st.maxBuy)||5)+' SOL'});
     $('add').disabled=running||coins.length>=maxBatch();$('addnote').textContent=coins.length+' of '+maxBatch();
     var total=coins.reduce(function(s,c){return s+(+buyOf(c)||0)},0);
@@ -32,7 +45,7 @@
   function squareTo(im,px){var c=document.createElement('canvas');c.width=c.height=px;var x=c.getContext('2d'),s=Math.min(im.width,im.height);x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,px,px);return c.toDataURL('image/png')}
   // The image is squared to a PNG in the browser.
   function pickImage(c){
-    var input=q(c,'.logofile'),f=input.files&&input.files[0],my=++c.token,th=q(c,'.thumb');c.logo=null;th.style.backgroundImage='';th.textContent='◇';
+    var input=q(c,'.logofile'),f=input.files&&input.files[0],my=++c.token,th=q(c,'.thumb');c.logo=null;th.style.backgroundImage='';th.textContent='◇';drawRail();
     if(!f)return;
     if(f.size>8*1024*1024){say('That image is too large (8 MB at most).','err');input.value='';return}
     var u=URL.createObjectURL(f),im=new Image();
@@ -40,7 +53,7 @@
       URL.revokeObjectURL(u);if(my!==c.token)return;
       if(im.width<64||im.height<64){say('That image is too small (64 px at least).','err');return}
       var d=null;[512,384,256].some(function(px){d=squareTo(im,px);return d.length<1.4*1024*1024});
-      c.logo=d;th.textContent='';th.style.backgroundImage='url('+d+')';say('');
+      c.logo=d;th.textContent='';th.style.backgroundImage='url('+d+')';say('');drawRail();
     };
     im.onerror=function(){URL.revokeObjectURL(u);if(my===c.token)say('That file could not be read as an image.','err')};
     im.src=u;
@@ -163,10 +176,10 @@
   /* ---------- the launch ---------- */
   function resultBox(r,token,tab,founderMain,step){
     var box=el('div','result on');
-    if(!r.ok&&!r.unknown){box.style.borderColor='#b3261e';box.style.background='#fdeeee';box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
+    if(!r.ok&&!r.unknown){box.classList.add('bad');box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
     var M=r.mint;
     box.appendChild(el('div',null,r.ok?'$'+r.symbol+' is live. Mint address:':'$'+r.symbol+' is not confirmed yet. Check Explorer before launching it again. Mint address:'));
-    var m=el('div',null,M);m.style.cssText='margin:6px 0;font-family:Courier New,monospace';box.appendChild(m);
+    var m=el('div',null,M);m.className='mint';box.appendChild(m);
     var cp=el('button','cp','Copy');cp.type='button';cp.onclick=function(){copy(cp,M)};box.appendChild(cp);
     var a=el('a',null,st.cluster==='mainnet'?'Open on Raydium':'Open on Solana Explorer (devnet)');a.href=st.cluster==='mainnet'?'https://raydium.io/launchpad/token/?mint='+M:'https://explorer.solana.com/address/'+M+'?cluster=devnet';a.target='_blank';a.rel='noopener';a.style.marginLeft='12px';box.appendChild(a);
     var note=!r.ok?r.error:r.buyError?'WARNING: the coin was created but your first buy did not go through: '+r.buyError:!r.atomic?'WARNING: the launch and your first buy were separate transactions, so someone could have bought in between.':'';
