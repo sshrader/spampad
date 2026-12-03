@@ -38,6 +38,13 @@
     <div class="row"><button class="go" id="mkplat" type="button">Create platform</button><button type="button" id="claimplat">Claim platform fees</button></div>
     <div class="log" id="plog"></div>
   </div></div>
+  <div class="step" id="pumpbox" hidden><h3>pump.fun fee share</h3><div class="in">
+    <p class="sub">Receiving wallet: <code id="pumpwallet">–</code></p>
+    <p class="sub">Each pump.fun coin collects its creator fees in its own vault. <b>Pay out</b> sends the dev and this wallet their parts. The connected wallet pays the network fee.</p>
+    <div class="row"><button type="button" id="chkpump">Check waiting fees</button></div>
+    <div id="pumplist"></div>
+    <div class="log" id="ulog"></div>
+  </div></div>
   </div>
 </div>
 <script src="/launch.js"></script>
@@ -60,6 +67,8 @@
   function draw(j){
     var n=$('net');n.textContent=j.cluster==='mainnet'?'Solana Mainnet':'Solana Devnet';n.className=j.cluster==='mainnet'?'main':'';
     $('attach').hidden=false;$('listbox').hidden=false;$('platbox').hidden=false;$('platid').textContent=j.platformId||'not set (using Raydium\'s platform)';
+    $('pumpbox').hidden=false;$('pumpwallet').textContent=j.pump?j.pump.wallet+' ('+(j.pump.bps/100)+'% of creator fees)':'not set. Set PLATFORM_WALLET on the server to turn pump.fun on.';
+    splitCoins=j.rows.filter(function(b){return b.venue==='pump'&&b.shareBps>0});cluster=j.cluster;
     var box=$('list');box.textContent='';
     if(!j.rows.length)box.appendChild(el('p','note','Nothing here yet.'));
     j.rows.forEach(function(b){
@@ -92,6 +101,31 @@
       if(!$('msg').classList.contains('ok'))say('');draw(r.json);
     }).catch(function(){say('Could not reach the server.','err')});
   }
+  var splitCoins=[],cluster='devnet';
+  function ulog(t){var d=document.createElement('div');d.textContent=t+'…';$('ulog').appendChild(d);return function(s,x){d.className=s;d.textContent=t+(x?': '+x:'')}}
+  async function checkPump(){
+    var box=$('pumplist');box.textContent='';
+    if(!window.SpamPadLaunch){box.textContent='Launch code missing. Run npm run build.';return}
+    if(!splitCoins.length){box.appendChild(el('p','note','No pump.fun coins with a fee share yet.'));return}
+    $('chkpump').disabled=true;
+    for(var i=0;i<splitCoins.length;i++){
+      await (async function(c){
+        var row=el('div','feerow'),t=el('span',null,'$'+c.symbol+': reading…');row.appendChild(t);box.appendChild(row);
+        try{
+          var n=await window.SpamPadLaunch.pumpCoinFees(cluster,c.mint);
+          t.textContent='$'+c.symbol+': '+n.toFixed(6)+' SOL waiting, '+(c.shareBps/100)+'% is yours';
+          if(n>0){var b=el('button','go','Pay out');b.type='button';row.appendChild(b);b.addEventListener('click',async function(){
+            var p=(window.phantom&&window.phantom.solana)||window.solana;$('ulog').textContent='';
+            if(!p){ulog('Wallet')('err','Phantom was not found');return}
+            b.disabled=true;
+            try{var r=await p.connect();await window.SpamPadLaunch.payOutPumpFees({cluster:cluster,wallet:p,user:r.publicKey.toString(),mint:c.mint},ulog);checkPump()}catch(e){console.error(e);ulog('Stopped')('err',(e&&e.message)||String(e));b.disabled=false}
+          })}
+        }catch(e){console.error(e);t.textContent='$'+c.symbol+': could not read'}
+      })(splitCoins[i]);
+    }
+    $('chkpump').disabled=false;
+  }
+  $('chkpump').addEventListener('click',checkPump);
   var st=null;
   function plog(t){var d=document.createElement('div');d.textContent=t+'…';$('plog').appendChild(d);return function(s,x){d.className=s;d.textContent=t+(x?': '+x:'')}}
   async function withWallet(fn){

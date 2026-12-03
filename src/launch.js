@@ -1,6 +1,6 @@
-// Browser side of SpamPad: builds 1 to 3 Raydium LaunchLab launches, checks them, has the wallet approve them together, sends them.
+// Browser side of SpamPad: builds 1 to 3 launches (Raydium LaunchLab here, pump.fun in pump.js), checks them, has the wallet approve them together, sends them.
 // Bundled to dist/launch.js by build.mjs and exposed as window.SpamPadLaunch.
-import { ComputeBudgetProgram, Connection, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
+import { ComputeBudgetProgram, Keypair, PublicKey, LAMPORTS_PER_SOL } from '@solana/web3.js';
 import { NATIVE_MINT, TOKEN_PROGRAM_ID, createCloseAccountInstruction, getAssociatedTokenAddressSync } from '@solana/spl-token';
 import {
   Raydium, TxVersion, DEV_API_URLS, LaunchpadConfig, PlatformConfig,
@@ -9,43 +9,12 @@ import {
 import BN from 'bn.js';
 import { checkLaunchTx, MAX_BATCH } from './guard.js';
 import { vaultPair, swapKeys, withUpgradedVaults } from './vaults.js';
+import { explorerTx, message, open, phase, sendAndPoll, signAndSend } from './common.js';
+import { launchPumpBatch } from './pump.js';
+export { addPumpSplit, pumpCoinFees, payOutPumpFees, pumpCreatorFees, claimPumpCreatorFees } from './pump.js';
 
-// Mainnet goes through this site's own /api/rpc/mainnet, so the private RPC address stays on the server.
-const CLUSTERS = {
-  devnet: { label: 'Devnet', rpc: () => 'https://api.devnet.solana.com', explorer: 'devnet' },
-  mainnet: { label: 'Mainnet', rpc: () => window.location.origin + '/api/rpc/mainnet', explorer: null, mainnet: true, priority: 300000 }
-};
-const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
 const COST_PER_COIN = 0.03; // rough rent and network fees for one launch, in SOL
 
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-function message(e) {
-  if (e && e.code === 4001) return 'You declined the request.';
-  let m = (e && e.message) || String(e);
-  const logs = e && e.logs;
-  if (Array.isArray(logs) && logs.length) m += ' Logs: ' + logs.slice(-3).join(' | ');
-  return m;
-}
-// Runs one named step. fn(done) calls done('ok', detail, href) itself; a throw marks the step as failed.
-async function phase(step, label, fn) {
-  const done = step(label);
-  try { return await fn(done); }
-  catch (e) { done('err', message(e)); throw e; }
-}
-function config(cluster) {
-  const base = CLUSTERS[cluster];
-  if (!base) throw new Error('Unknown network: ' + cluster);
-  return Object.assign({}, base, { rpc: base.rpc() });
-}
-const explorerTx = (cfg, sig) => 'https://explorer.solana.com/tx/' + sig + (cfg.explorer ? '?cluster=' + cfg.explorer : '');
-
-// Connects and refuses to continue if the RPC is not the network the page says it is.
-async function open(cluster) {
-  const cfg = config(cluster), conn = new Connection(cfg.rpc, 'confirmed');
-  const genesis = await conn.getGenesisHash();
-  if (!!cfg.mainnet !== (genesis === MAINNET_GENESIS)) throw new Error('The RPC is not answering as ' + cfg.label + '. Refusing to continue.');
-  return { cfg, conn };
-}
 function loadRaydium(cfg, conn, owner) {
   return Raydium.load(Object.assign(
     { connection: conn, owner, cluster: cfg.mainnet ? 'mainnet' : 'devnet', disableFeatureCheck: true, disableLoadToken: true, blockhashCommitment: 'confirmed' },
@@ -53,32 +22,6 @@ function loadRaydium(cfg, conn, owner) {
   ));
 }
 const priority = (cfg, units) => (cfg.priority ? { units, microLamports: cfg.priority } : undefined);
-
-// Waits for a transaction by polling, re-sending the same signed bytes now and then (it can only land once).
-async function sendAndPoll(conn, raw, lastValidBlockHeight) {
-  let sig = null;
-  for (let i = 0; i < 6 && !sig; i++) {
-    try { sig = await conn.sendRawTransaction(raw, { skipPreflight: i >= 4, preflightCommitment: 'processed' }); }
-    catch (e) { if (i === 5 || !/blockhash not found/i.test(String((e && e.message) || e))) throw e; await wait(1200); }
-  }
-  for (let i = 0; i < 80; i++) {
-    let st = null;
-    try { st = (await conn.getSignatureStatuses([sig])).value[0]; } catch (e) { /* ask again */ }
-    if (st && st.err) throw Object.assign(new Error('Transaction failed: ' + JSON.stringify(st.err)), { signature: sig, failed: true });
-    if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) return sig;
-    if (i > 0 && i % 4 === 0) {
-      try { await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }); } catch (e) { /* the first send may have landed */ }
-      let height = 0; try { height = await conn.getBlockHeight('confirmed'); } catch (e) { /* ask again */ }
-      if (height > lastValidBlockHeight) {
-        const last = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
-        if (last && !last.err) return sig;
-        throw Object.assign(new Error('The transaction expired before it was confirmed.'), { signature: sig, failed: true });
-      }
-    }
-    await wait(1200);
-  }
-  throw Object.assign(new Error('Still waiting after about 90 seconds. Check the signature on Solana Explorer before launching this coin again.'), { signature: sig });
-}
 
 export async function airdrop(address, sol) {
   const { conn } = await open('devnet');
@@ -89,8 +32,10 @@ export async function airdrop(address, sol) {
 }
 
 // coins: [{ id, name, symbol, uri, buySol }]. Returns one result per coin: { id, symbol, mint, ok, signature, atomic, error, buyError }.
-export async function launchBatch({ cluster, wallet, user, programId, platformId, coins }, step) {
+export async function launchBatch(opts, step) {
+  const { venue, cluster, wallet, user, programId, platformId, coins } = opts;
   if (!coins.length || coins.length > MAX_BATCH) throw new Error('A batch holds 1 to ' + MAX_BATCH + ' coins.');
+  if (venue === 'pump') return launchPumpBatch(opts, step);
   const userKey = new PublicKey(user), program = new PublicKey(programId), platformKey = new PublicKey(platformId);
 
   const ctx = await phase(step, 'Network and wallet check', async (done) => {
@@ -205,23 +150,6 @@ export async function platformFees(cluster, programId, platformId) {
   const { conn } = await open(cluster);
   const v = await liveVault(conn, vaultPair.platform(new PublicKey(programId), new PublicKey(platformId), NATIVE_MINT));
   return vaultBalance(conn, v.key);
-}
-
-// Dry run, sign, send one legacy transaction.
-async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
-  const latest = await conn.getLatestBlockhash('confirmed');
-  tx.feePayer = userKey; tx.recentBlockhash = latest.blockhash;
-  await phase(step, 'Dry run (' + what + ')', async (done) => {
-    const sim = await conn.simulateTransaction(tx);
-    if (sim.value.err) throw new Error('The network rejected it: ' + JSON.stringify(sim.value.err) + '. ' + (sim.value.logs || []).slice(-4).join(' | '));
-    done('ok', 'Passed');
-  });
-  const signed = await phase(step, 'Approve ' + what, async (done) => { const s = await wallet.signTransaction(tx); done('ok', 'Signed'); return s; });
-  return await phase(step, 'Send ' + what, async (done) => {
-    const sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight);
-    done('ok', 'Confirmed', explorerTx(cfg, sig));
-    return sig;
-  });
 }
 
 // Fees arrive as wrapped SOL. Closing that account in the same transaction turns it back into ordinary SOL.

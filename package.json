@@ -2,14 +2,18 @@
   "name": "spampad",
   "version": "0.1.0",
   "private": true,
-  "description": "SpamPad: launch 1 to 3 coins at once on Raydium LaunchLab, from your own wallet.",
+  "description": "SpamPad: launch 1 to 3 coins at once on Raydium LaunchLab or pump.fun, from your own wallet.",
   "scripts": {
     "build": "node build.mjs",
     "start": "node server.js",
-    "test": "node test/spampad.test.js"
+    "test": "node test/spampad.test.js",
+    "test:guard": "esbuild test/guard.test.mjs --bundle --platform=node --outfile=dist/guard.test.cjs --log-level=warning && node dist/guard.test.cjs"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
+    "@pump-fun/pump-sdk": "4.3.1",
     "@raydium-io/raydium-sdk-v2": "0.2.87-alpha",
     "@solana/spl-token": "^0.4.8",
     "@solana/web3.js": "^1.98.4",

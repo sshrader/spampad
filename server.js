@@ -1,5 +1,5 @@
 'use strict';
-// SpamPad: launch 1 to 3 coins at once on Raydium LaunchLab. The launcher uploads the images, signs everything from their own wallet and pays the fees.
+// SpamPad: launch 1 to 3 coins at once on Raydium LaunchLab or pump.fun. The launcher uploads the images, signs everything from their own wallet and pays the fees.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -25,6 +25,14 @@ const MAX_BATCH = 3; // coins per launch session
 const RAYDIUM_PLATFORM = { mainnet: '4Bu96XjU84XjPDSpveTVf6LYGCkfW5FK7SNkREWcEfV4', devnet: '2Jx4KTDrVSdWNazuGpcA8n3ZLTRGGBDxAWhuKe2Xcj2a' };
 const RETRY_MS = Number(process.env.LAUNCH_RETRY_MS) || 1500; // wait between looks for a fresh launch on the chain
 
+// 100 basis points is 1% of the creator fees. Never more than 10%.
+function pumpShare() {
+  const wallet = (process.env.PLATFORM_WALLET || '').trim(), raw = (process.env.PUMP_PLATFORM_BPS || '').trim();
+  if (!B58_RE.test(wallet)) return null;
+  const bps = /^\d+$/.test(raw) ? Number(raw) : 100;
+  return { wallet, bps: Math.max(1, Math.min(1000, bps)) };
+}
+
 // Settings are read on each request so they can be changed in Railway without code edits.
 const cfg = () => ({
   // Devnet unless CLUSTER=mainnet, so a missing setting can never spend real SOL.
@@ -33,6 +41,8 @@ const cfg = () => ({
     tokenCa: B58_RE.test((process.env.TOKEN_CA || '').trim()) ? process.env.TOKEN_CA.trim() : '',
   platformId: B58_RE.test((process.env.PLATFORM_ID || '').trim()) ? process.env.PLATFORM_ID.trim() : '',
   maxBuy: process.env.CLUSTER === 'mainnet' ? 10 : 5,
+  // pump.fun: the wallet that receives SpamPad's share of each coin's creator fees. pump.fun launches are off without it.
+  pump: pumpShare(),
   // The founder wallet: its mainnet launches open GMGN.
   founderWallet: B58_RE.test((process.env.FOUNDER_WALLET || '').trim()) ? process.env.FOUNDER_WALLET.trim() : '',
 });
@@ -177,15 +187,16 @@ async function pricesApi(res) {
   return send(res, 200, JSON.stringify(body), { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
 }
 
+const venueOf = (r) => (r.venue === 'pump' ? 'pump' : 'launchlab'); // coins listed before pump.fun was added have no venue
 const platformFor = (c) => c.platformId || RAYDIUM_PLATFORM[c.cluster];
 function stateApi(res, wallet) {
   const c = cfg(), d = loadBook(c);
   const list = Object.keys(d.launched).map((k) => d.launched[k]).sort((x, y) => y.at - x.at);
   send(res, 200, {
     cluster: c.cluster, maxBuy: c.maxBuy, maxBatch: MAX_BATCH, ai: ai.enabled(), count: list.length, ca: c.tokenCa || null,
-    program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId,
-    launches: list.slice(0, 50).map((r) => ({ name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: r.img || '' })),
-    mine: B58_RE.test(wallet || '') ? list.filter((r) => r.wallet === wallet).map((r) => ({ mint: r.mint, symbol: r.symbol, name: r.name })) : [],
+    program: chain.PROGRAMS[c.cluster], platformId: platformFor(c), ownPlatform: !!c.platformId, pump: c.pump,
+    launches: list.slice(0, 50).map((r) => ({ venue: venueOf(r), name: r.name, symbol: r.symbol, mint: r.mint, at: r.at, dev: r.wallet ? shortAddr(r.wallet) : '', image: r.img || '' })),
+    mine: B58_RE.test(wallet || '') ? list.filter((r) => r.wallet === wallet).map((r) => ({ mint: r.mint, symbol: r.symbol, name: r.name, venue: venueOf(r), shareBps: r.shareBps || 0 })) : [],
     founder: c.founderWallet ? { short: shortAddr(c.founderWallet) } : null,
   });
 }
@@ -327,9 +338,9 @@ async function createMetadata(req, res) {
   send(res, 201, { id, uri: a.hold.pending[id].uri, image: imageUrl });
 }
 
-// Reads a launch transaction from the chain and checks it: it succeeded, the new coin signed it, and it used the LaunchLab program.
-// Returns the wallet that paid for it (the first signer).
-async function verifyLaunch(c, sig, mint) {
+// Reads a launch transaction from the chain and checks it: it succeeded, the new coin signed it, and it is a LaunchLab or
+// pump.fun launch of that coin. Returns which, and the wallet that paid for it (the first signer).
+async function readTx(c, sig) {
   // Ask the configured node first, then the public one for this network, so one lagging or wrong node cannot block a listing.
   const urls = [rpcUrl(c)];
   const pub = c.cluster === 'devnet' ? 'https://api.devnet.solana.com' : 'https://api.mainnet-beta.solana.com';
@@ -356,11 +367,35 @@ async function verifyLaunch(c, sig, mint) {
   let keys = ((msg && msg.accountKeys) || []).slice();
   if (tx.meta && tx.meta.loadedAddresses) keys = keys.concat(tx.meta.loadedAddresses.writable || [], tx.meta.loadedAddresses.readonly || []);
   const signers = keys.slice(0, (msg && msg.header && msg.header.numRequiredSignatures) || 1);
+  return { msg, keys, signers };
+}
+async function verifyLaunch(c, sig, mint) {
+  const t = await readTx(c, sig);
+  if (t.error) return t;
+  const { msg, keys, signers } = t;
+  // The data of one program's instructions.
+  const dataOf = (program) => (msg.instructions || []).filter((ix) => keys[ix.programIdIndex] === program).map((ix) => { try { return chain.b58decode(ix.data); } catch (e) { return Buffer.alloc(0); } });
   const program = chain.PROGRAMS[c.cluster];
-  if (!signers.includes(mint) || !keys.includes(program) || !keys.includes(chain.poolFor(mint, program))) return { error: 'That transaction is not a LaunchLab launch for this coin.' };
-  // The data of the LaunchLab instructions, so a listing can be matched to the metadata link the launch really used.
-  const data = (msg.instructions || []).filter((ix) => keys[ix.programIdIndex] === program).map((ix) => { try { return chain.b58decode(ix.data); } catch (e) { return Buffer.alloc(0); } });
-  return { wallet: signers[0], signers, keys, data };
+  if (signers.includes(mint) && keys.includes(program) && keys.includes(chain.poolFor(mint, program))) return { venue: 'launchlab', wallet: signers[0], signers, keys, data: dataOf(program) };
+  const created = dataOf(chain.PUMP).filter((d) => d.subarray(0, 8).equals(PUMP_CREATE));
+  if (signers.includes(mint) && created.length && keys.includes(chain.curveFor(mint))) return { venue: 'pump', wallet: signers[0], signers, keys, data: created, feeData: dataOf(chain.PUMP_FEES) };
+  return { error: 'That transaction is not a LaunchLab or pump.fun launch for this coin.' };
+}
+const PUMP_CREATE = Buffer.from([214, 144, 76, 236, 95, 139, 49, 180]);
+const PUMP_SPLIT = Buffer.from([111, 251, 49, 6, 78, 78, 106, 18]);
+// A fee split sent as its own transaction: by the launch wallet, for this coin.
+async function verifySplit(c, sig, mint, wallet, share) {
+  const t = await readTx(c, sig);
+  if (t.error) return false;
+  const feeData = (t.msg.instructions || []).filter((ix) => t.keys[ix.programIdIndex] === chain.PUMP_FEES && t.keys[(ix.accounts || [])[4]] === mint)
+    .map((ix) => { try { return chain.b58decode(ix.data); } catch (e) { return Buffer.alloc(0); } });
+  return t.signers[0] === wallet && hasShare({ wallet, feeData }, share);
+}
+// True when a transaction set exactly this fee split: the launcher keeps the rest, SpamPad gets its share.
+function hasShare(vr, share) {
+  const one = (address, bps) => { const b = Buffer.alloc(34); chain.b58decode(address).copy(b); b.writeUInt16LE(bps, 32); return b; };
+  const want = Buffer.concat([PUMP_SPLIT, Buffer.from([2, 0, 0, 0]), one(vr.wallet, 10000 - share.bps), one(share.wallet, share.bps)]);
+  return (vr.feeData || []).some((d) => d.equals(want));
 }
 
 // Step 3 (after each launch lands): the server checks the transaction on the chain, then lists that coin.
@@ -377,13 +412,24 @@ async function launched(req, res) {
   const vr = await verifyLaunch(a.c, sig, mint);
   if (vr.error) return send(res, 422, { error: vr.error });
   if (vr.wallet !== a.hold.wallet) return send(res, 422, { error: 'That transaction is not a launch by your wallet.' });
-  if (!vr.keys.includes(platformFor(a.c))) return send(res, 422, { error: 'That coin was not launched on the SpamPad platform.' });
+  let shareBps = 0;
+  if (vr.venue === 'launchlab') {
+    if (!vr.keys.includes(platformFor(a.c))) return send(res, 422, { error: 'That coin was not launched on the SpamPad platform.' });
+  } else {
+    if (!a.c.pump) return send(res, 422, { error: 'pump.fun launches are not set up on this site.' });
+    if (a.c.pump.wallet !== vr.wallet) {
+      const splitSig = text(b.splitSignature, 120);
+      const ok = hasShare(vr, a.c.pump) || (/^[1-9A-HJ-NP-Za-km-z]{60,100}$/.test(splitSig) && await verifySplit(a.c, splitSig, mint, vr.wallet, a.c.pump));
+      if (!ok) return send(res, 422, { error: 'That launch did not include the SpamPad creator fee share.' });
+      shareBps = a.c.pump.bps;
+    }
+  }
   if (!vr.data.some((x) => x.includes(Buffer.from(p.uri, 'utf8')))) return send(res, 422, { error: 'That launch used different coin details.' });
   const d = loadBook(a.c); // re-read before writing: other coins of the batch may have just been listed
   if (Object.values(d.launched).some((l) => l.mint === mint)) return send(res, 409, { error: 'That coin is already listed.' });
   const hold = d.holds[a.slot];
   if (!hold || !hold.pending || !hold.pending[id]) return send(res, 409, { error: 'That coin was already handled.' });
-  d.launched[nextId(d)] = { mint, signature: sig, wallet: a.hold.wallet, name: p.name, symbol: p.symbol, uri: p.uri, img: p.img, at: Date.now(), founder: !!a.c.founderWallet && a.hold.wallet === a.c.founderWallet };
+  d.launched[nextId(d)] = { venue: vr.venue, shareBps, mint, signature: sig, wallet: a.hold.wallet, name: p.name, symbol: p.symbol, uri: p.uri, img: p.img, at: Date.now(), founder: !!a.c.founderWallet && a.hold.wallet === a.c.founderWallet };
   delete hold.pending[id];
   if (!Object.keys(hold.pending).length) delete d.holds[a.slot];
   saveBook(a.c, d);
@@ -407,7 +453,7 @@ async function coinInfo(res, mint) {
   let onchain;
   if (hit && Date.now() - hit.at < 45000) onchain = hit.data;
   else {
-    onchain = await chain.coinChain((method, params) => rpc(c, method, params), mint, f.rec.wallet, rpcUrl(c), chain.PROGRAMS[c.cluster]);
+    onchain = await chain.coinChain((method, params) => rpc(c, method, params), mint, f.rec.wallet, rpcUrl(c), venueOf(f.rec) === 'pump' ? chain.PUMP : chain.PROGRAMS[c.cluster]);
     coinCache.set(key, { at: Date.now(), data: onchain });
     if (coinCache.size > 200) coinCache.delete(coinCache.keys().next().value);
   }
@@ -415,7 +461,7 @@ async function coinInfo(res, mint) {
   const mm = /\/metadata\/([a-f0-9]{16})\.json$/.exec(f.rec.uri || '');
   if (mm) { try { meta = JSON.parse(fs.readFileSync(path.join(META_DIR, mm[1] + '.json'), 'utf8')); } catch (e) { /* no metadata file */ } }
   send(res, 200, {
-    cluster: c.cluster, mint, founder: !!f.rec.founder, name: f.rec.name, symbol: f.rec.symbol, dev: f.rec.wallet, image: f.rec.img || '',
+    cluster: c.cluster, mint, venue: venueOf(f.rec), shareBps: f.rec.shareBps || 0, founder: !!f.rec.founder, name: f.rec.name, symbol: f.rec.symbol, dev: f.rec.wallet, image: f.rec.img || '',
     launchedAt: f.rec.at, signature: f.rec.signature,
     description: meta.description || '', twitter: meta.twitter || '', website: meta.website || '', onchain,
     notes: coinNotes(onchain),
@@ -433,9 +479,9 @@ async function releaseHold(req, res) {
 async function adminState(req, res) {
   if (!guardAdmin(req, res)) return;
   const c = cfg(), d = loadBook(c), now = Date.now();
-  const launches = Object.keys(d.launched).sort((x, y) => d.launched[y].at - d.launched[x].at).map((k) => { const L = d.launched[k]; return { id: k, state: 'launched', name: L.name, symbol: L.symbol, mint: L.mint, dev: L.wallet, at: L.at }; });
+  const launches = Object.keys(d.launched).sort((x, y) => d.launched[y].at - d.launched[x].at).map((k) => { const L = d.launched[k]; return { id: k, state: 'launched', venue: venueOf(L), shareBps: L.shareBps || 0, name: L.name, symbol: L.symbol, mint: L.mint, dev: L.wallet, at: L.at }; });
   const sessions = Object.keys(d.holds).map((k) => ({ id: k, state: 'held', dev: d.holds[k].wallet, holdSeconds: Math.max(0, Math.round((d.holds[k].until - now) / 1000)) }));
-  send(res, 200, { cluster: c.cluster, founderWallet: c.founderWallet || null, program: chain.PROGRAMS[c.cluster], platformId: c.platformId || null, rows: sessions.concat(launches) });
+  send(res, 200, { cluster: c.cluster, founderWallet: c.founderWallet || null, program: chain.PROGRAMS[c.cluster], platformId: c.platformId || null, pump: c.pump, rows: sessions.concat(launches) });
 }
 
 // Owner only: list a coin that is already on the chain, for when the automatic listing did not go through.
@@ -451,7 +497,7 @@ async function adminAttach(req, res) {
   if (vr.error) return send(res, 422, { error: vr.error });
   const name = text(b.name, 32), symbol = text(b.symbol, 10);
   if (!name || !/^[A-Za-z0-9$._-]{1,10}$/.test(symbol)) return send(res, 400, { error: 'Add the coin name and ticker.' });
-  d.launched[nextId(d)] = { mint, signature: sig, wallet: vr.wallet, name, symbol, uri: '', img: '', at: Date.now(), founder: !!c.founderWallet && vr.wallet === c.founderWallet };
+  d.launched[nextId(d)] = { venue: vr.venue, shareBps: vr.venue === 'pump' && c.pump && hasShare(vr, c.pump) ? c.pump.bps : 0, mint, signature: sig, wallet: vr.wallet, name, symbol, uri: '', img: '', at: Date.now(), founder: !!c.founderWallet && vr.wallet === c.founderWallet };
   saveBook(c, d);
   send(res, 200, { ok: true });
 }

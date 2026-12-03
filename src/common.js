@@ -1,0 +1,81 @@
+// Network access, step logging and transaction sending shared by both launchpads.
+import { Connection } from '@solana/web3.js';
+
+// Mainnet goes through this site's own /api/rpc/mainnet, so the private RPC address stays on the server.
+const CLUSTERS = {
+  // SPAMPAD_TEST_RPC is only set by the local-validator test.
+  devnet: { label: 'Devnet', rpc: () => globalThis.SPAMPAD_TEST_RPC || 'https://api.devnet.solana.com', explorer: 'devnet' },
+  mainnet: { label: 'Mainnet', rpc: () => window.location.origin + '/api/rpc/mainnet', explorer: null, mainnet: true, priority: 300000 }
+};
+const MAINNET_GENESIS = '5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d';
+
+export const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+export function message(e) {
+  if (e && e.code === 4001) return 'You declined the request.';
+  let m = (e && e.message) || String(e);
+  const logs = e && e.logs;
+  if (Array.isArray(logs) && logs.length) m += ' Logs: ' + logs.slice(-3).join(' | ');
+  return m;
+}
+// Runs one named step. fn(done) calls done('ok', detail, href) itself; a throw marks the step as failed.
+export async function phase(step, label, fn) {
+  const done = step(label);
+  try { return await fn(done); }
+  catch (e) { done('err', message(e)); throw e; }
+}
+export function config(cluster) {
+  const base = CLUSTERS[cluster];
+  if (!base) throw new Error('Unknown network: ' + cluster);
+  return Object.assign({}, base, { rpc: base.rpc() });
+}
+export const explorerTx = (cfg, sig) => 'https://explorer.solana.com/tx/' + sig + (cfg.explorer ? '?cluster=' + cfg.explorer : '');
+
+// Connects and refuses to continue if the RPC is not the network the page says it is.
+export async function open(cluster) {
+  const cfg = config(cluster), conn = new Connection(cfg.rpc, 'confirmed');
+  const genesis = await conn.getGenesisHash();
+  if (!!cfg.mainnet !== (genesis === MAINNET_GENESIS)) throw new Error('The RPC is not answering as ' + cfg.label + '. Refusing to continue.');
+  return { cfg, conn };
+}
+// Waits for a transaction by polling, re-sending the same signed bytes now and then (it can only land once).
+export async function sendAndPoll(conn, raw, lastValidBlockHeight) {
+  let sig = null;
+  for (let i = 0; i < 6 && !sig; i++) {
+    try { sig = await conn.sendRawTransaction(raw, { skipPreflight: i >= 4, preflightCommitment: 'processed' }); }
+    catch (e) { if (i === 5 || !/blockhash not found/i.test(String((e && e.message) || e))) throw e; await wait(1200); }
+  }
+  for (let i = 0; i < 80; i++) {
+    let st = null;
+    try { st = (await conn.getSignatureStatuses([sig])).value[0]; } catch (e) { /* ask again */ }
+    if (st && st.err) throw Object.assign(new Error('Transaction failed: ' + JSON.stringify(st.err)), { signature: sig, failed: true });
+    if (st && (st.confirmationStatus === 'confirmed' || st.confirmationStatus === 'finalized')) return sig;
+    if (i > 0 && i % 4 === 0) {
+      try { await conn.sendRawTransaction(raw, { skipPreflight: true, maxRetries: 0 }); } catch (e) { /* the first send may have landed */ }
+      let height = 0; try { height = await conn.getBlockHeight('confirmed'); } catch (e) { /* ask again */ }
+      if (height > lastValidBlockHeight) {
+        const last = (await conn.getSignatureStatuses([sig], { searchTransactionHistory: true })).value[0];
+        if (last && !last.err) return sig;
+        throw Object.assign(new Error('The transaction expired before it was confirmed.'), { signature: sig, failed: true });
+      }
+    }
+    await wait(1200);
+  }
+  throw Object.assign(new Error('Still waiting after about 90 seconds. Check the signature on Solana Explorer before launching this coin again.'), { signature: sig });
+}
+
+// Dry run, sign, send one legacy transaction.
+export async function signAndSend(step, conn, cfg, wallet, userKey, tx, what) {
+  const latest = await conn.getLatestBlockhash('confirmed');
+  tx.feePayer = userKey; tx.recentBlockhash = latest.blockhash;
+  await phase(step, 'Dry run (' + what + ')', async (done) => {
+    const sim = await conn.simulateTransaction(tx);
+    if (sim.value.err) throw new Error('The network rejected it: ' + JSON.stringify(sim.value.err) + '. ' + (sim.value.logs || []).slice(-4).join(' | '));
+    done('ok', 'Passed');
+  });
+  const signed = await phase(step, 'Approve ' + what, async (done) => { const s = await wallet.signTransaction(tx); done('ok', 'Signed'); return s; });
+  return await phase(step, 'Send ' + what, async (done) => {
+    const sig = await sendAndPoll(conn, signed.serialize(), latest.lastValidBlockHeight);
+    done('ok', 'Confirmed', explorerTx(cfg, sig));
+    return sig;
+  });
+}

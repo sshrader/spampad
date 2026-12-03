@@ -77,6 +77,42 @@ function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label 
   const info = await (await fetch(base + '/api/coin/' + la.mint)).json();
   check('coin page data answers without chain data', info.symbol === 'AAA' && Array.isArray(info.notes));
 
+  // pump.fun: off until a platform wallet is set, and a launch is only listed with SpamPad's fee share in it.
+  check('pump.fun is off without a platform wallet', st.pump === null);
+  const platform = wallet(), dev = wallet();
+  process.env.PLATFORM_WALLET = platform.address;
+  check('the share defaults to 1% of creator fees', (await state()).pump.bps === 100);
+  const ch2 = (await post('/api/challenge', { wallet: dev.address })).json;
+  const token2 = (await post('/api/reserve', { wallet: dev.address, nonce: ch2.nonce, signature: dev.sign(ch2.message) })).json.token;
+  const p1 = await post('/api/metadata', { logo, name: 'Pumped', symbol: 'PMP' }, token2);
+  const pumpTx = (mint, shares) => {
+    const keys = [dev.address, mint, chain.PUMP, chain.curveFor(mint), chain.PUMP_FEES];
+    const create = Buffer.concat([Buffer.from([214, 144, 76, 236, 95, 139, 49, 180]), Buffer.from(p1.json.uri)]);
+    const ixs = [{ programIdIndex: 2, data: chain.b58encode(create) }];
+    if (shares) {
+      const parts = shares.map(([who, bps]) => { const x = Buffer.alloc(34); chain.b58decode(who).copy(x); x.writeUInt16LE(bps, 32); return x; });
+      ixs.push({ programIdIndex: 4, data: chain.b58encode(Buffer.concat([Buffer.from([111, 251, 49, 6, 78, 78, 106, 18]), Buffer.from([shares.length, 0, 0, 0]), ...parts])) });
+    }
+    return { meta: { err: null }, transaction: { message: { header: { numRequiredSignatures: 2 }, accountKeys: keys, instructions: ixs } } };
+  };
+  const pumpLaunch = async (shares) => { const mint = wallet().address, signature = sigOf(); txs[signature] = pumpTx(mint, shares); return { mint, res: await post('/api/launched', { id: p1.json.id, mint, signature }, token2) }; };
+  check('a pump.fun launch without the share is refused', (await pumpLaunch(null)).res.status === 422);
+  check('a smaller share is refused', (await pumpLaunch([[dev.address, 9999], [platform.address, 1]])).res.status === 422);
+  check('a share to another wallet is refused', (await pumpLaunch([[dev.address, 9900], [wallet().address, 100]])).res.status === 422);
+  const pl = await pumpLaunch([[dev.address, 9900], [platform.address, 100]]);
+  check('a pump.fun launch with the share is listed', pl.res.status === 200, JSON.stringify(pl.res.json));
+  const pinfo = await (await fetch(base + '/api/coin/' + pl.mint)).json();
+  check('its coin page knows the launchpad and share', pinfo.venue === 'pump' && pinfo.shareBps === 100);
+  const mine = (await (await fetch(base + '/api/state?wallet=' + dev.address)).json()).mine;
+  check('the dev sees it among their coins', mine.length === 1 && mine[0].venue === 'pump' && mine[0].shareBps === 100);
+  delete process.env.PLATFORM_WALLET;
+
+  // A pump.fun curve reads into the same shape as a LaunchLab pool.
+  const curve = Buffer.alloc(120);
+  [[8, 1073000000000000n], [16, 30000000000n], [24, 793100000000000n], [32, 0n], [40, 1000000000000000n]].forEach(([o, v]) => curve.writeBigUInt64LE(v, o));
+  const cp = chain.curvePool(wallet().address, chain.readCurve(curve.toString('base64')));
+  check('a fresh pump curve fills at about 85 SOL', cp.progress === 0 && Math.round(cp.targetSol) === 85, JSON.stringify(cp));
+
   // Pool decoding follows the LaunchLab layout.
   const pool = Buffer.alloc(429); pool[17] = 0; pool[18] = 6; pool[19] = 9; pool.writeBigUInt64LE(85000000000n, 69); pool.writeBigUInt64LE(8500000000n, 61);
   const p = chain.readPool(pool.toString('base64'));

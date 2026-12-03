@@ -26,8 +26,18 @@
     <div class="ca" id="cabar" hidden><span><b>CA:</b> <code id="catext"></code></span><button class="btn" id="cacopy" type="button">Copy CA</button></div>
     <div class="hero-batch">
       <h1>Launch up to three coins in one go</h1>
-      <p>On Raydium LaunchLab, from your own wallet. One approval covers the whole batch.</p>
+      <p>On Raydium LaunchLab or pump.fun, from your own wallet. One approval covers the whole batch.</p>
       <div class="rail" id="rail"></div>
+    </div>
+    <div class="step">
+      <h3 id="vhead">Launch on</h3>
+      <div class="in">
+        <div class="venues" role="group" aria-labelledby="vhead">
+          <button type="button" class="venue on" id="v-launchlab" aria-pressed="true"><b>Raydium LaunchLab</b><span>Bonding curve, then a Raydium pool</span></button>
+          <button type="button" class="venue" id="v-pump" aria-pressed="false"><b>pump.fun</b><span id="vpumpnote">Bonding curve on pump.fun</span></button>
+        </div>
+        <p class="note" id="vfee"></p>
+      </div>
     </div>
     <div class="step" id="aibox" hidden>
       <h3>AI ideas</h3>
@@ -57,10 +67,11 @@
 
     <div class="review" id="review" hidden>
       <h3>Review your batch</h3>
+      <p class="note" id="rvvenue" style="margin:0 0 12px"></p>
       <div id="rvlist"></div>
       <p id="rvtotal" style="margin:8px 0 0;font-weight:700"></p>
       <div class="row"><button class="btn go lg" id="go" type="button">Launch</button><button class="btn" id="edit" type="button">Edit</button></div>
-      <p class="note" style="margin:8px 0 0">Your wallet asks you to approve all the launch transactions together. Nothing is sent before that. Each coin succeeds or fails on its own.</p>
+      <p class="note" id="rvnote" style="margin:8px 0 0"></p>
     </div>
     <div class="log" id="log"></div>
     <div id="results"></div>
@@ -88,13 +99,13 @@
   <!-- Launches -->
   <section id="tab-launches" hidden>
     <div class="sect"><h2>Launches</h2><p class="note" id="lcount"></p></div>
-    <div class="scroll"><table class="list"><thead><tr><th></th><th>Coin</th><th>Ticker</th><th>Launched by</th><th>When</th></tr></thead><tbody id="llist"></tbody></table></div>
+    <div class="scroll"><table class="list"><thead><tr><th></th><th>Coin</th><th>Ticker</th><th>Launchpad</th><th>Launched by</th><th>When</th></tr></thead><tbody id="llist"></tbody></table></div>
     <p class="note" id="lempty" style="margin-top:8px" hidden>No coins have been launched here yet.</p>
   </section>
 
   <!-- Creator fees -->
   <section id="tab-fees" hidden>
-    <div class="sect"><h2>Creator Fees</h2><p>Trades on your coins add to one SOL fee vault for your wallet, covering all of them. Connect the wallet you launched from to see it.</p></div>
+    <div class="sect"><h2>Creator Fees</h2><p>Connect the wallet you launched from. Raydium LaunchLab fees collect in one vault for all your coins there. Each pump.fun coin with a fee split collects its own, and <b>Pay out</b> sends you and SpamPad your parts.</p></div>
     <div class="row" style="margin-top:0"><button class="btn go" id="feechk" type="button">Check My Fees</button></div>
     <div class="log" id="feelog"></div>
     <div id="feelist"></div>
@@ -105,12 +116,14 @@
     <div class="sect"><h2>Launch Guide</h2>
       <ol>
         <li>Press <b>Connect Wallet</b> and approve Phantom.</li>
+        <li>Choose where to launch: <b>Raydium LaunchLab</b> or <b>pump.fun</b>. The whole batch uses the same one.</li>
         <li>Fill in a coin. Press <b>Add another coin</b> for a second or third.</li>
         <li>Press <b>Review Launch</b>, check every coin, then <b>Launch</b>.</li>
         <li>Sign the free sign-in message, then approve the launch transactions.</li>
       </ol>
       <p><b>Does SpamPad hold my SOL?</b> No. You sign every transaction in your own wallet and pay its fees.</p>
-      <p><b>Where do the coins trade?</b> On a Raydium LaunchLab bonding curve. A coin that fills its curve moves to a Raydium CPMM pool.</p>
+      <p><b>Where do the coins trade?</b> On the bonding curve of the launchpad you chose. A coin that fills its curve moves to a Raydium CPMM pool (LaunchLab) or to PumpSwap (pump.fun).</p>
+      <p><b>What does SpamPad take on pump.fun?</b> A share of the coin's creator fees, shown before you launch. It is a split written on-chain inside your launch.</p>
       <p><b>Is the batch all or nothing?</b> No. Each coin is its own transaction, so one can fail while the others launch.</p>
       <p><b>Can I try it first?</b> Yes. SpamPad starts on devnet, which uses free test money.</p>
     </div>
