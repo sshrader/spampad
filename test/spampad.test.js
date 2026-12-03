@@ -1,0 +1,88 @@
+'use strict';
+// Server tests against a fake chain. No packages needed.
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+let failed = 0;
+function check(label, ok, extra) { console.log((ok ? 'PASS ' : 'FAIL ') + label + (ok ? '' : ' ' + (extra || ''))); if (!ok) failed++; }
+
+(async () => {
+  process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'spampad-'));
+  process.env.LAUNCH_RETRY_MS = '5';
+  process.env.ADMIN_TOKEN = 'a'.repeat(32);
+  const chain = require('../chain.js');
+  const wallet = () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    return { address: chain.b58encode(publicKey.export({ format: 'der', type: 'spki' }).subarray(-32)), sign: (m) => crypto.sign(null, Buffer.from(m), privateKey).toString('base64') };
+  };
+  const txs = {};
+  const rpc = http.createServer((req, res) => {
+    let b = ''; req.on('data', (c) => (b += c));
+    req.on('end', () => { const j = JSON.parse(b); res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ jsonrpc: '2.0', id: 1, result: j.method === 'getTransaction' ? txs[j.params[0]] || null : null })); });
+  });
+  await new Promise((ok) => rpc.listen(0, '127.0.0.1', ok));
+  process.env.DEVNET_RPC_URL = 'http://127.0.0.1:' + rpc.address().port;
+
+  const server = require('../server.js');
+  await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+  const base = 'http://127.0.0.1:' + server.address().port;
+  const post = async (p, body, tok) => { const r = await fetch(base + p, { method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, tok ? { Authorization: 'Bearer ' + tok } : {}), body: JSON.stringify(body) }); return { status: r.status, json: await r.json() }; };
+  const state = async () => (await fetch(base + '/api/state')).json();
+
+  const st = await state();
+  check('starts on devnet with a batch of 3', st.cluster === 'devnet' && st.maxBatch === 3);
+  check('uses the devnet LaunchLab program', st.program === chain.PROGRAMS.devnet);
+
+  const me = wallet();
+  const ch = (await post('/api/challenge', { wallet: me.address })).json;
+  const rs = await post('/api/reserve', { wallet: me.address, nonce: ch.nonce, signature: me.sign(ch.message) });
+  check('signed wallet gets a session', rs.status === 200 && !!rs.json.token);
+  const token = rs.json.token;
+
+  const png = Buffer.alloc(200); Buffer.from('89504e470d0a1a0a', 'hex').copy(png); png.writeUInt32BE(128, 16); png.writeUInt32BE(128, 20);
+  const logo = 'data:image/png;base64,' + png.toString('base64');
+  const meta = (symbol) => post('/api/metadata', { logo, name: 'Coin ' + symbol, symbol }, token);
+  const a = await meta('AAA');
+  check('first coin saved', a.status === 201 && !!a.json.id);
+  check('same ticker twice is refused', (await meta('aaa')).status === 409);
+  const b = await meta('BBB'), c = await meta('CCC');
+  check('second and third coin saved', b.status === 201 && c.status === 201);
+  check('a fourth coin is refused', (await meta('DDD')).status === 409);
+
+  // A launch transaction as the chain would report it.
+  const fakeTx = (mint, uri, opts = {}) => {
+    const program = chain.PROGRAMS.devnet;
+    const keys = [opts.payer || me.address, mint, program, chain.poolFor(mint, program), opts.platform || st.platformId];
+    return { meta: { err: opts.err || null }, transaction: { message: { header: { numRequiredSignatures: 2 }, accountKeys: keys, instructions: [{ programIdIndex: 2, data: chain.b58encode(Buffer.concat([Buffer.from([1, 2, 3]), Buffer.from(uri)])) }] } } };
+  };
+  const sigOf = () => chain.b58encode(crypto.randomBytes(64));
+  const launch = async (coin, opts, uri) => { const mint = wallet().address, signature = sigOf(); txs[signature] = fakeTx(mint, uri || coin.json.uri, opts); return { mint, res: await post('/api/launched', { id: coin.json.id, mint, signature }, token) }; };
+
+  check('another platform is refused', (await launch(a, { platform: wallet().address })).res.status === 422);
+  check('someone else\'s transaction is refused', (await launch(a, { payer: wallet().address })).res.status === 422);
+  check('a failed transaction is refused', (await launch(a, { err: { x: 1 } })).res.status === 422);
+  check('different metadata is refused', (await launch(a, {}, b.json.uri)).res.status === 422);
+  const la = await launch(a);
+  check('a real launch is listed', la.res.status === 200, JSON.stringify(la.res.json));
+  check('the same batch coin cannot be listed twice', (await launch(a)).res.status === 400);
+  check('second and third list too', (await launch(b)).res.status === 200 && (await launch(c)).res.status === 200);
+  check('session ends when the batch is done', (await meta('EEE')).status === 401);
+  const after = await state();
+  check('three launches are on the list', after.count === 3);
+
+  for (const p of ['/', '/coin/' + la.mint, '/admin', '/app.js', '/style.css', '/favicon.svg', '/favicon.ico']) check('serves ' + p, (await fetch(base + p)).status === 200);
+  const info = await (await fetch(base + '/api/coin/' + la.mint)).json();
+  check('coin page data answers without chain data', info.symbol === 'AAA' && Array.isArray(info.notes));
+
+  // Pool decoding follows the LaunchLab layout.
+  const pool = Buffer.alloc(429); pool[17] = 0; pool[18] = 6; pool[19] = 9; pool.writeBigUInt64LE(85000000000n, 69); pool.writeBigUInt64LE(8500000000n, 61);
+  const p = chain.readPool(pool.toString('base64'));
+  check('pool fields are read', p.target === 85000000000n && p.realB === 8500000000n && p.decimals === 6);
+
+  server.close(); rpc.close();
+  console.log(failed ? failed + ' FAILED' : 'All tests passed');
+  process.exit(failed ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

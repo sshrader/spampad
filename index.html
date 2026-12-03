@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="icon" href="/favicon.svg?v=sp1" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<title>SpamPad Coin Launchpad</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<div class="band">
+  <h1><svg viewBox="0 0 64 64" aria-hidden="true"><rect x="3" y="3" width="58" height="58" rx="12" fill="#e8552d" stroke="#8c2a10" stroke-width="3"/><g fill="#fff3d6" stroke="#8c2a10" stroke-width="2"><circle cx="22" cy="24" r="11"/><circle cx="42" cy="24" r="11"/><circle cx="32" cy="43" r="11"/></g></svg>SpamPad Coin Launchpad</h1>
+</div>
+
+<div class="card">
+  <div class="toprow">
+    <div class="nav"><a href="#create" data-tab="create" class="on">Create Coins</a><a href="#launches" data-tab="launches">Launches</a><a href="#fees" data-tab="fees">Creator Fees</a><a href="#guide" data-tab="guide">Launch Guide</a></div>
+    <div class="side"><span class="net">Network <b id="net">Solana Devnet</b></span><button class="linkbtn" id="wbtn" type="button"><span id="wlabel">Connect Wallet</span></button></div>
+  </div>
+  <div class="body">
+
+  <!-- Create Coins -->
+  <section id="tab-create">
+    <div class="ca" id="cabar" hidden><span><b>CA:</b> <code id="catext"></code></span><button class="btn" id="cacopy" type="button">Copy CA</button></div>
+    <div class="welcome"><b>Welcome to SpamPad!</b><p>Launch 1 to 3 coins at once on Raydium LaunchLab.</p><p><i>One wallet approval for the whole batch. You sign everything yourself and pay its network fees.</i></p></div>
+
+    <div id="coins"></div>
+    <div class="row" style="margin-bottom:12px"><button class="btn" id="add" type="button">+ Add another coin</button><span class="note" id="addnote"></span></div>
+
+    <div class="bottom" id="bottom">
+      <span class="who" id="summary">1 coin</span>
+      <span class="grow"></span>
+      <button class="btn go lg" id="rev" type="button">Review Launch</button>
+      <button class="btn" id="air" type="button" hidden>Get 1 devnet SOL</button>
+      <span class="fine2">Solana network fees are paid in SOL.</span>
+    </div>
+    <div class="msg" id="msg" style="margin-top:6px"></div>
+
+    <div class="review" id="review" hidden>
+      <h3>Review your batch</h3>
+      <div id="rvlist"></div>
+      <p id="rvtotal" style="margin:8px 0 0;font-weight:700"></p>
+      <div class="row"><button class="btn go lg" id="go" type="button">Launch</button><button class="btn" id="edit" type="button">Edit</button></div>
+      <p class="note" style="margin:8px 0 0">Your wallet asks you to approve all the launch transactions together. Nothing is sent before that. Each coin succeeds or fails on its own.</p>
+    </div>
+    <div class="log" id="log"></div>
+    <div id="results"></div>
+  </section>
+
+  <template id="coinform">
+    <div class="step coinform">
+      <h3><span class="title">Coin</span> <button class="cp remove" type="button">Remove</button></h3>
+      <div class="in"><table class="form"><tbody>
+        <tr><td class="k"><label>Coin Name <span class="req">*</span></label></td><td><input type="text" class="nm" maxlength="32" placeholder="Block Party" autocomplete="off"></td><td class="h">Name shown</td></tr>
+        <tr><td class="k"><label>Ticker Symbol <span class="req">*</span></label></td><td><input type="text" class="tk short" maxlength="10" placeholder="BLOCK" autocomplete="off"></td><td class="h">Different for each coin</td></tr>
+        <tr><td class="k"><label>Coin Image <span class="req">*</span></label></td><td><input type="file" class="logofile" accept="image/png,image/jpeg,image/webp,image/gif"> <span class="thumb">&#9671;</span></td><td class="h">Up to 8 MB</td></tr>
+        <tr><td class="k"><label>Your First Buy</label></td><td><input type="text" class="buy short" value="0.1" inputmode="decimal"> SOL</td><td class="h buyhint"></td></tr>
+        <tr><td class="k"><label>Description</label></td><td><textarea class="ds" maxlength="500"></textarea></td><td class="h">Optional</td></tr>
+      </tbody></table>
+      <details><summary>Optional links</summary><table class="form"><tbody>
+        <tr><td class="k"><label>Twitter / X</label></td><td><input type="text" class="tw" placeholder="@yourcoin or a post link" maxlength="120"></td><td class="h">Handle or x.com link</td></tr>
+        <tr><td class="k"><label>Website</label></td><td><input type="text" class="ws" placeholder="https://yourcoin.xyz" maxlength="120"></td><td class="h">https://</td></tr>
+      </tbody></table></details>
+      </div>
+    </div>
+  </template>
+
+  <!-- Launches -->
+  <section id="tab-launches" hidden>
+    <div class="sect"><h2>Launches</h2><p class="note" id="lcount"></p></div>
+    <div class="scroll"><table class="list"><thead><tr><th></th><th>Coin</th><th>Ticker</th><th>Launched by</th><th>When</th></tr></thead><tbody id="llist"></tbody></table></div>
+    <p class="note" id="lempty" style="margin-top:8px" hidden>No coins have been launched here yet.</p>
+  </section>
+
+  <!-- Creator fees -->
+  <section id="tab-fees" hidden>
+    <div class="sect"><h2>Creator Fees</h2><p>Trades on your coins add to one SOL fee vault for your wallet, covering all of them. Connect the wallet you launched from to see it.</p></div>
+    <div class="row" style="margin-top:0"><button class="btn go" id="feechk" type="button">Check My Fees</button></div>
+    <div class="log" id="feelog"></div>
+    <div id="feelist"></div>
+  </section>
+
+  <!-- Launch guide -->
+  <section id="tab-guide" hidden>
+    <div class="sect"><h2>Launch Guide</h2>
+      <ol>
+        <li>Press <b>Connect Wallet</b> and approve Phantom.</li>
+        <li>Fill in a coin. Press <b>Add another coin</b> for a second or third.</li>
+        <li>Press <b>Review Launch</b>, check every coin, then <b>Launch</b>.</li>
+        <li>Sign the free sign-in message, then approve the launch transactions.</li>
+      </ol>
+      <p><b>Does SpamPad hold my SOL?</b> No. You sign every transaction in your own wallet and pay its fees.</p>
+      <p><b>Where do the coins trade?</b> On a Raydium LaunchLab bonding curve. A coin that fills its curve moves to a Raydium CPMM pool.</p>
+      <p><b>Is the batch all or nothing?</b> No. Each coin is its own transaction, so one can fail while the others launch.</p>
+      <p><b>Can I try it first?</b> Yes. SpamPad starts on devnet, which uses free test money.</p>
+    </div>
+  </section>
+
+  <p class="fine">Launching creates real coins on Solana's <span id="fnet">devnet</span>. You sign every transaction in your own wallet and pay its fees; SpamPad never holds your SOL. A coin can lose all of its value. SpamPad does not vouch for any coin launched here. Nothing here is financial advice.</p>
+  </div>
+</div>
+<div class="foot"><span class="l">SpamPad Coin Launchpad</span><span><a href="#launches" data-tab="launches">Launches</a> &middot; <a href="#guide" data-tab="guide">Launch Guide</a></span></div>
+
+<script src="/launch.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

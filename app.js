@@ -1,0 +1,236 @@
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var st=null,pubkey=null,running=false,steps=[],coins=[];
+  var NOCODE='The launch code is missing. Run npm run build on the server.';
+  function short(a){return a.slice(0,4)+'…'+a.slice(-4)}
+  function phantom(){var p=window.phantom&&window.phantom.solana;return p&&p.isPhantom?p:(window.solana&&window.solana.isPhantom?window.solana:null)}
+  function say(t,cls){var m=$('msg');m.textContent=t||'';m.className='msg'+(cls?' '+cls:'')}
+  function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e}
+
+  /* ---------- tabs ---------- */
+  var TABS=['create','launches','fees','guide'];
+  function showTab(name){
+    if(TABS.indexOf(name)<0)name='create';
+    TABS.forEach(function(t){$('tab-'+t).hidden=t!==name});
+    [].slice.call(document.querySelectorAll('.nav a')).forEach(function(a){a.className=a.dataset.tab===name?'on':''});
+  }
+  document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-tab]');if(a){e.preventDefault();showTab(a.dataset.tab);try{history.replaceState(null,'','#'+a.dataset.tab)}catch(x){}window.scrollTo(0,0)}});
+  showTab((location.hash||'').slice(1));
+
+  /* ---------- 1 to 3 coin forms ---------- */
+  function maxBatch(){return (st&&st.maxBatch)||3}
+  function q(c,s){return c.box.querySelector(s)}
+  function symbolOf(c){return q(c,'.tk').value.trim().toUpperCase().replace(/^\$/,'')}
+  function buyOf(c){var v=q(c,'.buy').value.trim().replace(',','.')||'0';return /^\./.test(v)?'0'+v:v}
+  function redraw(){
+    coins.forEach(function(c,i){q(c,'.title').textContent='Coin '+(i+1)+(symbolOf(c)?': $'+symbolOf(c):'');q(c,'.remove').hidden=coins.length<2;q(c,'.buyhint').textContent='0 to '+((st&&st.maxBuy)||5)+' SOL'});
+    $('add').disabled=running||coins.length>=maxBatch();$('addnote').textContent=coins.length+' of '+maxBatch();
+    var total=coins.reduce(function(s,c){return s+(+buyOf(c)||0)},0);
+    $('summary').textContent=coins.length+' coin'+(coins.length>1?'s':'')+' · first buys '+(+total.toFixed(3))+' SOL';
+    $('go').textContent='Launch '+coins.length+' coin'+(coins.length>1?'s':'');
+  }
+  function squareTo(im,px){var c=document.createElement('canvas');c.width=c.height=px;var x=c.getContext('2d'),s=Math.min(im.width,im.height);x.drawImage(im,(im.width-s)/2,(im.height-s)/2,s,s,0,0,px,px);return c.toDataURL('image/png')}
+  // The image is squared to a PNG in the browser.
+  function pickImage(c){
+    var input=q(c,'.logofile'),f=input.files&&input.files[0],my=++c.token,th=q(c,'.thumb');c.logo=null;th.style.backgroundImage='';th.textContent='◇';
+    if(!f)return;
+    if(f.size>8*1024*1024){say('That image is too large (8 MB at most).','err');input.value='';return}
+    var u=URL.createObjectURL(f),im=new Image();
+    im.onload=function(){
+      URL.revokeObjectURL(u);if(my!==c.token)return;
+      if(im.width<64||im.height<64){say('That image is too small (64 px at least).','err');return}
+      var d=null;[512,384,256].some(function(px){d=squareTo(im,px);return d.length<1.4*1024*1024});
+      c.logo=d;th.textContent='';th.style.backgroundImage='url('+d+')';say('');
+    };
+    im.onerror=function(){URL.revokeObjectURL(u);if(my===c.token)say('That file could not be read as an image.','err')};
+    im.src=u;
+  }
+  function addCoin(){
+    if(coins.length>=maxBatch())return;
+    var box=$('coinform').content.firstElementChild.cloneNode(true),c={box:box,logo:null,token:0};
+    coins.push(c);$('coins').appendChild(box);
+    q(c,'.logofile').addEventListener('change',function(){pickImage(c)});
+    box.addEventListener('input',function(){$('review').hidden=true;redraw()});
+    q(c,'.remove').addEventListener('click',function(){if(running)return;coins.splice(coins.indexOf(c),1);box.remove();$('review').hidden=true;redraw()});
+    redraw();
+  }
+  $('add').addEventListener('click',function(){$('review').hidden=true;addCoin()});
+  addCoin();
+
+  /* ---------- state from the server ---------- */
+  function ago(at){var s=Math.max(0,Math.round((Date.now()-at)/1000));if(s<45)return 'just now';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' d ago'}
+  var B58=/^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+  function drawLaunches(list,count){
+    var b=$('llist');b.textContent='';
+    $('lempty').hidden=!!(list&&list.length);$('lcount').textContent=count?count+' coin'+(count===1?'':'s')+' launched here.':'';
+    (list||[]).forEach(function(r){
+      if(!B58.test(r.mint||''))return;
+      var tr=el('tr'),i=el('td','i'),im=el('img');im.src=r.image||'/favicon.svg';im.alt='';i.appendChild(im);tr.appendChild(i);
+      var n=el('td'),a=el('a',null,r.name||('$'+r.symbol));a.href='/coin/'+r.mint;n.appendChild(a);tr.appendChild(n);
+      tr.appendChild(el('td','t','$'+r.symbol));tr.appendChild(el('td','t',r.dev||''));tr.appendChild(el('td',null,ago(r.at)));
+      b.appendChild(tr);
+    });
+  }
+  function refresh(){
+    return fetch('/api/state').then(function(r){return r.json()}).then(function(j){
+      st=j;var main=j.cluster==='mainnet';
+      $('net').textContent=main?'Solana Mainnet':'Solana Devnet';$('net').className=main?'main':'';
+      $('fnet').textContent=main?'mainnet, with real SOL':'devnet, which is free test money';
+      $('air').hidden=main;
+      if(j.ca){$('cabar').hidden=false;$('catext').textContent=j.ca}
+      redraw();drawLaunches(j.launches,j.count);
+    }).catch(function(){say('Could not load the launchpad. Refresh in a minute.','err')});
+  }
+  refresh();setInterval(function(){if(!running)refresh()},30000);
+  $('cacopy').addEventListener('click',function(){copy(this,$('catext').textContent)});
+  function copy(b,t){try{navigator.clipboard.writeText(t).then(function(){b.textContent='Copied'},function(){b.textContent='Select and copy'})}catch(e){b.textContent='Select and copy'}}
+
+  function connect(){
+    var p=phantom();
+    if(!p){say('Phantom was not found in this browser.','err');return Promise.resolve()}
+    return p.connect().then(function(r){pubkey=r.publicKey.toString();$('wlabel').textContent=short(pubkey);$('wbtn').classList.add('on')}).catch(function(){say('The connection request was declined.','err')});
+  }
+  $('wbtn').addEventListener('click',connect);
+
+  /* ---------- review ---------- */
+  function check(){
+    if(!st)return 'The launchpad is still loading. Try again in a moment.';
+    var seen={};
+    for(var i=0;i<coins.length;i++){
+      var c=coins[i],n='Coin '+(i+1)+': ',s=symbolOf(c),b=buyOf(c);
+      if(!q(c,'.nm').value.trim())return n+'add a name.';
+      if(!/^[A-Za-z0-9._-]{1,10}$/.test(s))return n+'the ticker needs 1 to 10 letters or digits.';
+      if(seen[s])return n+'each coin needs its own ticker.';seen[s]=1;
+      if(!/^\d{1,2}(\.\d{1,3})?$/.test(b)||+b>st.maxBuy)return n+'the first buy must be from 0 to '+st.maxBuy+' SOL.';
+      if(!c.logo)return n+'choose an image.';
+    }
+    return '';
+  }
+  $('rev').addEventListener('click',function(){
+    var e=check();if(e){say(e,'err');return}
+    say('');var L=$('rvlist');L.textContent='';var total=0;
+    coins.forEach(function(c){
+      var row=el('div','rv'),im=el('img');im.src=c.logo;im.alt='';row.appendChild(im);
+      var d=el('dl');function kv(k,v){d.appendChild(el('dt',null,k));d.appendChild(el('dd',null,v))}
+      kv('Coin',q(c,'.nm').value.trim()+' ($'+symbolOf(c)+')');kv('First buy',buyOf(c)+' SOL');if(q(c,'.ds').value.trim())kv('Description',q(c,'.ds').value.trim());
+      total+=+buyOf(c);row.appendChild(d);row.style.marginBottom='10px';L.appendChild(row);
+    });
+    $('rvtotal').textContent=(st.cluster==='mainnet'?'Solana MAINNET (real SOL)':'Solana Devnet (test SOL)')+' · first buys '+(+total.toFixed(3))+' SOL plus network fees and rent for '+coins.length+' coin'+(coins.length>1?'s':'');
+    $('review').hidden=false;$('review').scrollIntoView({behavior:'smooth',block:'nearest'});
+  });
+  $('edit').addEventListener('click',function(){$('review').hidden=true});
+
+  /* ---------- logs and requests ---------- */
+  function stepper(box,list){
+    function draw(){box.textContent='';list.forEach(function(s){var d=el('div',s.st==='run'?'':s.st);d.appendChild(document.createTextNode(s.t+(s.d?': '+s.d:(s.st==='run'?'…':''))));if(s.href&&/^https:\/\//.test(s.href)){var a=el('a',null,' view');a.href=s.href;a.target='_blank';a.rel='noopener';d.appendChild(a)}box.appendChild(d)})}
+    draw();
+    return function(t){var s={t:t,d:'',st:'run'};list.push(s);draw();return function(stt,d,href){s.st=stt;s.d=d||'';s.href=href||'';draw()}};
+  }
+  function post(path,body,token){var ac=new AbortController(),tm=setTimeout(function(){ac.abort()},45000);return fetch(path,{method:'POST',signal:ac.signal,headers:Object.assign({'Content-Type':'application/json'},token?{Authorization:'Bearer '+token}:{}),body:JSON.stringify(body||{})}).then(function(r){clearTimeout(tm);return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,status:r.status,json:j}})},function(){clearTimeout(tm);return{ok:false,status:0,json:{error:'The server did not answer.'}}})}
+  function b64(u8){var s='';for(var i=0;i<u8.length;i++)s+=String.fromCharCode(u8[i]);return btoa(s)}
+
+  $('air').addEventListener('click',async function(){
+    if(!window.SpamPadLaunch){say(NOCODE,'err');return}
+    if(!pubkey)await connect();if(!pubkey)return;
+    var s=stepper($('log'),[])('Faucet');
+    try{await window.SpamPadLaunch.airdrop(pubkey,1);s('ok','1 devnet SOL requested')}catch(e){s('err','The faucet did not answer. Try https://faucet.solana.com')}
+  });
+
+  /* ---------- creator fees ---------- */
+  var feeBusy=false;
+  async function checkFees(keepLog){
+    if(feeBusy||!st)return;
+    if(!window.SpamPadLaunch){$('feelog').textContent=NOCODE;return}
+    if(!pubkey)await connect();if(!pubkey)return;
+    feeBusy=true;$('feechk').disabled=true;$('feelist').textContent='';
+    var step=keepLog?function(){return function(){}}:stepper($('feelog'),[]),d=step('Reading your fees');
+    try{
+      var mine=(await fetch('/api/state?wallet='+encodeURIComponent(pubkey)).then(function(r){return r.json()})).mine||[];
+      var n=await window.SpamPadLaunch.creatorFees(st.cluster,st.program,pubkey);
+      d('ok',mine.length+' coin'+(mine.length===1?'':'s')+' launched here from this wallet');
+      var row=el('div','feerow');row.appendChild(el('span',null,'Waiting in your creator fee vault: '+n.toFixed(6)+' SOL'));
+      var b=el('button','btn'+(n>0?' go':''),'Claim');b.type='button';b.disabled=!(n>0);row.appendChild(b);$('feelist').appendChild(row);
+      b.addEventListener('click',async function(){
+        b.disabled=true;
+        try{await window.SpamPadLaunch.claimCreatorFees({cluster:st.cluster,programId:st.program,wallet:phantom(),user:pubkey},stepper($('feelog'),[]))}catch(e){console.error(e)}
+        checkFees(true);
+      });
+    }catch(e){console.error(e);d('err','Could not read your fees. Try again.')}
+    feeBusy=false;$('feechk').disabled=false;
+  }
+  $('feechk').addEventListener('click',function(){checkFees(false)});
+
+  /* ---------- the launch ---------- */
+  function resultBox(r,token,tab,founderMain,step){
+    var box=el('div','result on');
+    if(!r.ok&&!r.unknown){box.style.borderColor='#b3261e';box.style.background='#fdeeee';box.appendChild(el('div',null,'$'+r.symbol+' did not launch: '+r.error));if(tab){try{tab.close()}catch(e){}}return box}
+    var M=r.mint;
+    box.appendChild(el('div',null,r.ok?'$'+r.symbol+' is live. Mint address:':'$'+r.symbol+' is not confirmed yet. Check Explorer before launching it again. Mint address:'));
+    var m=el('div',null,M);m.style.cssText='margin:6px 0;font-family:Courier New,monospace';box.appendChild(m);
+    var cp=el('button','cp','Copy');cp.type='button';cp.onclick=function(){copy(cp,M)};box.appendChild(cp);
+    var a=el('a',null,st.cluster==='mainnet'?'Open on Raydium':'Open on Solana Explorer (devnet)');a.href=st.cluster==='mainnet'?'https://raydium.io/launchpad/token/?mint='+M:'https://explorer.solana.com/address/'+M+'?cluster=devnet';a.target='_blank';a.rel='noopener';a.style.marginLeft='12px';box.appendChild(a);
+    var note=!r.ok?r.error:r.buyError?'WARNING: the coin was created but your first buy did not go through: '+r.buyError:!r.atomic?'WARNING: the launch and your first buy were separate transactions, so someone could have bought in between.':'';
+    if(note){var w=el('div','note',note);w.style.marginTop='8px';box.appendChild(w)}
+    var status=el('div','note','Adding it to the Launches list…');status.style.marginTop='8px';box.appendChild(status);
+    var actions=el('div','row');box.appendChild(actions);
+    var retry=el('button','btn','Try listing again');retry.type='button';retry.hidden=true;actions.appendChild(retry);
+    async function list(){
+      retry.disabled=true;
+      var s=step('List $'+r.symbol),res=await post('/api/launched',{id:r.id,mint:M,signature:r.signature},token);
+      if(res.ok){s('ok','on the Launches list');status.textContent='On the Launches list.';retry.hidden=true;
+        var o=el('a','btn go','Open coin page');o.href='/coin/'+M;o.target='_blank';o.rel='noopener';actions.insertBefore(o,actions.firstChild);refresh()}
+      else{s('warn',res.json.error||'Could not confirm.');status.textContent=res.json.error||'Could not list it yet.';retry.hidden=false;retry.disabled=false}
+    }
+    retry.onclick=list;if(r.signature)box.listing=list();
+    if(founderMain){
+      var gu='https://gmgn.ai/sol/token/'+M,opened=false;
+      try{if(tab&&!tab.closed){try{tab.opener=null}catch(e7){}tab.location.href=gu;opened=true}}catch(e5){}
+      var ga=el('a','btn',opened?'GMGN opened in a new tab. Open it again':'Open on GMGN');ga.href=gu;ga.target='_blank';ga.rel='noopener';actions.appendChild(ga);
+      if(!opened)box.appendChild(el('div','note','Your browser did not open GMGN by itself (pop-ups are often blocked). Press the button, and allow pop-ups for this site.'));
+    }
+    return box;
+  }
+
+  $('go').addEventListener('click',async function(){
+    if(running||!st)return;
+    var bad=check();if(bad){say(bad,'err');$('review').hidden=true;return}
+    say('');$('results').textContent='';
+    var step=stepper($('log'),[]);
+    if(!window.SpamPadLaunch){say(NOCODE,'err');return}
+    // Founder wallet on mainnet: open one tab per coin now (while the click still counts), point each at GMGN once its coin exists.
+    var isFounder=!!(st.founder&&pubkey&&short(pubkey)===st.founder.short),founderMain=isFounder&&st.cluster==='mainnet',tabs=[];
+    if(founderMain)coins.forEach(function(){var w=null;try{w=window.open('about:blank','_blank')}catch(e){}tabs.push(w)});
+    running=true;$('go').disabled=$('rev').disabled=true;redraw();
+    var token=null,sent=false;
+    try{
+      if(!pubkey){await connect();if(!pubkey)return}
+      var p=phantom();
+      founderMain=!!(st.founder&&short(pubkey)===st.founder.short)&&st.cluster==='mainnet';
+      var s1=step('Sign in');
+      var ch=await post('/api/challenge',{wallet:pubkey});
+      if(!ch.ok){s1('err',ch.json.error||'server replied '+ch.status);return}
+      var signed;
+      try{signed=await p.signMessage(new TextEncoder().encode(ch.json.message),'utf8')}catch(e){s1('err','The signature request was declined.');return}
+      var rs=await post('/api/reserve',{wallet:pubkey,nonce:ch.json.nonce,signature:b64(signed.signature||signed)});
+      if(!rs.ok){s1('err',rs.json.error||'server replied '+rs.status);return}
+      token=rs.json.token;s1('ok',short(pubkey));
+      var batch=[];
+      for(var i=0;i<coins.length;i++){
+        var c=coins[i],sym=symbolOf(c),name=q(c,'.nm').value.trim(),s2=step('Details for $'+sym);
+        var md=await post('/api/metadata',{logo:c.logo,name:name,symbol:sym,description:q(c,'.ds').value.trim(),twitter:q(c,'.tw').value.trim(),website:q(c,'.ws').value.trim()},token);
+        if(!md.ok){s2('err',md.json.error||'server replied '+md.status);return}
+        s2('ok','image and metadata saved');
+        batch.push({id:md.json.id,name:name,symbol:sym,uri:md.json.uri,buySol:+buyOf(c)});
+      }
+      var results=await window.SpamPadLaunch.launchBatch({cluster:st.cluster,wallet:p,user:pubkey,programId:st.program,platformId:st.platformId,coins:batch},step);
+      sent=results.some(function(r){return r.ok||r.unknown});
+      results.forEach(function(r,i){$('results').appendChild(resultBox(r,token,tabs[i],founderMain,step));tabs[i]=null});
+      $('review').hidden=true;
+    }catch(e){console.error(e);say((e&&e.message)||'The launch stopped. See the log.','err')}
+    finally{
+      tabs.forEach(function(w){if(w){try{w.close()}catch(e6){}}});
+      if(token&&!sent)post('/api/release',{},token);
+      running=false;$('go').disabled=$('rev').disabled=false;redraw();
+    }
+  });
+})();
