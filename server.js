@@ -630,6 +630,7 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache', 'X-Frame-Options': 'DENY', 'X-Content-Type-Options': 'nosniff' });
       return res.end(fs.readFileSync(INDEX));
     }
+    if (p === '/share-card.png') return serveStatic(res, path.join(__dirname, 'share-card.png'), 'image/png');
     if (p === '/favicon.svg') { res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'public, max-age=3600' }); return res.end(FAVICON); }
     if (p === '/favicon.ico' || p === '/apple-touch-icon.png') return send(res, 200, art.brandPng(p === '/favicon.ico' ? 64 : 180), { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=3600' });
     return send(res, 404, 'Not found');
